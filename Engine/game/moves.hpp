@@ -71,4 +71,48 @@ private:
     std::deque<MoveEvent> events_;
 };
 
+// ---------------------------------------------------------------------------
+// 입력 기록: "어떤 키를 어떤 순서·간격으로 눌렀나" (커맨드를 제대로 넣었는지 확인용)
+// ---------------------------------------------------------------------------
+
+struct InputPress {
+    const char* key;  // "W", "Space", "Wheel dn" ... (정적 문자열)
+    double time;      // 누른 시각(초, 실제 시간)
+};
+
+class InputLog {
+public:
+    void push(const char* key, double time) {
+        entries_.push_back({key, time});
+        while (entries_.size() > kMax) entries_.pop_front();
+    }
+    void clear() { entries_.clear(); }
+    /// 오래된 것부터
+    const std::deque<InputPress>& entries() const { return entries_; }
+
+    static constexpr std::size_t kMax = 10;
+
+private:
+    std::deque<InputPress> entries_;
+};
+
+// ---------------------------------------------------------------------------
+// 판정: 방금 한 무빙이 지금 가이드맵의 목표 무빙과 맞는가
+// ---------------------------------------------------------------------------
+
+struct Judgement {
+    bool active = false;      // 보여줄 이벤트가 있는가
+    const MoveEvent* event = nullptr;
+    bool onGuide = false;     // 가이드맵 안에 있는가
+    bool isTarget = false;    // 이 맵의 목표 무빙인가
+    Move target{};            // 이 맵의 목표 (onGuide 일 때)
+    double age = 0.0;         // 이벤트 후 경과 시간(초)
+};
+
+/// 화면에 판정을 띄워 둘 시간(초)
+inline constexpr double kJudgementTime = 1.8;
+
+/// guideTarget: 가이드맵의 목표 기술 (가이드맵이 아니면 nullptr)
+Judgement judgeLatest(const MoveTracker& tracker, const Move* guideTarget, double now);
+
 }  // namespace game

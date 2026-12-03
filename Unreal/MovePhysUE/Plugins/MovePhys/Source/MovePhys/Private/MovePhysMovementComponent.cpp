@@ -122,6 +122,10 @@ void UMovePhysMovementComponent::TickComponent(float DeltaTime, ELevelTick TickT
 		Accumulator -= Dt;
 
 		const movephys::Player& P = Sim->player();
+		if (OnPhysicsTick)
+		{
+			OnPhysicsTick(P, In, Sim->time());
+		}
 		if (P.wallJumped)
 		{
 			WallJumpFlash = 0.6;

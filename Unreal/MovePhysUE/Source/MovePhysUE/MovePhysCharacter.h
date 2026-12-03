@@ -6,6 +6,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
+#include "moves.hpp"  // Engine/game/moves.hpp: 무빙 성공 판정, 입력 기록 (raylib 샌드박스와 공유)
 
 #include "MovePhysCharacter.generated.h"
 
@@ -41,6 +42,18 @@ public:
 	bool IsMenuOpen() const { return bMenuOpen; }
 	int32 GetMenuSelection() const { return MenuSelection; }
 
+	// ---- 무빙 판정 / 입력 표시 (HUD 가 그린다) ----
+	const game::MoveTracker& GetTracker() const { return Tracker; }
+	const game::InputLog& GetInputLog() const { return InputLog; }
+	/// 지금 서 있는 가이드맵 번호 (가이드맵이 아니면 -1)
+	int32 GetCurrentGuide() const { return CurrentGuide; }
+	/// 입력 기록에 쓰는 실제 경과 시간(초)
+	double GetRealTime() const { return RealTime; }
+	bool IsWheelUpLit() const { return WheelUpFlash > 0.0; }
+	bool IsWheelDownLit() const { return WheelDownFlash > 0.0; }
+	/// 좌우 시선 회전량 (부드럽게 한 값, 마우스 카운트/프레임)
+	double GetMouseTurn() const { return MouseTurn; }
+
 private:
 	void HandleKeys(class APlayerController* PC, float DeltaSeconds);
 	void HandleMenuKeys(class APlayerController* PC, float DeltaSeconds);
@@ -56,6 +69,16 @@ private:
 	bool bPausedBeforeMenu = false;  // 메뉴를 열기 전 일시정지 상태 (닫을 때 되돌린다)
 	int32 MenuSelection = MenuSensitivity;
 	float MenuRepeatTimer = 0.0f;    // 좌/우를 누르고 있을 때 값이 계속 바뀌도록
+
+	void LogPressedKeys(class APlayerController* PC);
+
+	game::MoveTracker Tracker;
+	game::InputLog InputLog;
+	int32 CurrentGuide = -1;
+	double RealTime = 0.0;
+	double WheelUpFlash = 0.0;    // 휠은 "누르고 있는" 상태가 없으므로 굴린 뒤 잠깐 켜 둔다
+	double WheelDownFlash = 0.0;
+	double MouseTurn = 0.0;
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<USceneComponent> Root;

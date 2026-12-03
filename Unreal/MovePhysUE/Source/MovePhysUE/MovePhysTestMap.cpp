@@ -59,8 +59,7 @@ void AMovePhysTestMap::Build()
 	using namespace MovePhysUnits;
 
 	// 1) raylib 샌드박스와 같은 블록들 (movephys 좌표의 상자 → Unreal 큐브)
-	const game::TestMap Shared = game::buildTestMap();
-	for (const game::MapBlock& B : Shared.blocks)
+	for (const game::MapBlock& B : Shared().blocks)
 	{
 		const movephys::Vec3 Center = (B.box.min + B.box.max) * 0.5;
 		const movephys::Vec3 Size = B.box.max - B.box.min;
@@ -84,12 +83,18 @@ void AMovePhysTestMap::Build()
 	}
 }
 
+const game::TestMap& AMovePhysTestMap::Shared()
+{
+	static const game::TestMap Map = game::buildTestMap();
+	return Map;
+}
+
 TArray<FMovePhysSpawnPoint> AMovePhysTestMap::GetSpawnPoints()
 {
 	using namespace MovePhysUnits;
 
 	TArray<FMovePhysSpawnPoint> Out;
-	for (const game::SpawnPoint& S : game::buildTestMap().spawns)
+	for (const game::SpawnPoint& S : Shared().spawns)
 	{
 		Out.Add({FString(UTF8_TO_TCHAR(S.name.c_str())), ToUnreal(S.pos), -FMath::RadiansToDegrees(S.yaw)});
 	}

@@ -149,4 +149,32 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
     prev_ = p;
 }
 
+Judgement judgeLatest(const MoveTracker& tracker, const Move* guideTarget, double now) {
+    Judgement j;
+    j.onGuide = guideTarget != nullptr;
+    if (guideTarget) j.target = *guideTarget;
+    const auto& events = tracker.events();
+    if (events.empty()) return j;
+
+    // 가이드맵에서는 같은 순간에 여러 이벤트가 났으면 목표 무빙을 우선 보여준다
+    // (예: 슬라이드 점프 직후의 슬라이드보다 목표인 슬라이드 점프)
+    const MoveEvent* pick = &events.back();
+    if (guideTarget) {
+        for (auto it = events.rbegin(); it != events.rend(); ++it) {
+            if (now - it->time > kJudgementTime) break;
+            if (it->move == *guideTarget) {
+                pick = &*it;
+                break;
+            }
+        }
+    }
+    const double age = now - pick->time;
+    if (age < 0.0 || age > kJudgementTime) return j;
+    j.active = true;
+    j.event = pick;
+    j.age = age;
+    j.isTarget = guideTarget && pick->move == *guideTarget;
+    return j;
+}
+
 }  // namespace game

@@ -57,6 +57,12 @@ public:
 	/// 벽점프 직후 잠깐 양수 (HUD 표시용, 초)
 	double GetWallJumpFlash() const { return WallJumpFlash; }
 
+	/// 시뮬레이션 경과 시간(초). 일시정지 중에는 멈춘다
+	double GetSimTime() const { return Sim ? Sim->time() : 0.0; }
+
+	/// 물리 한 틱이 끝날 때마다 호출된다 (그 틱의 결과 상태, 들어간 입력, 시뮬레이션 시간). 무빙 판정용
+	TFunction<void(const movephys::Player&, const movephys::Input&, double)> OnPhysicsTick;
+
 	/// 최근 5초 수평 속도 (초당 60개, 오래된 것부터)
 	static constexpr int32 SpeedHistorySize = 300;
 	void GetSpeedHistory(TArray<float>& Out) const;

@@ -10,6 +10,8 @@
 class UStaticMesh;
 class UMaterialInterface;
 
+namespace game { struct TestMap; }
+
 struct FMovePhysSpawnPoint
 {
 	FString Name;
@@ -28,8 +30,11 @@ public:
 	/// 맵 블록을 배치한다 (게임 모드가 플레이 시작 전에 호출)
 	void Build();
 
-	/// 숫자 키 1, 2, 3 ... 에 대응하는 시작 위치
+	/// 숫자 키 1, 2, 3 ... 에 대응하는 시작 위치 (1~6 = 가이드맵)
 	static TArray<FMovePhysSpawnPoint> GetSpawnPoints();
+
+	/// 공유 맵 정의 (Engine/game/map.cpp). 가이드맵 영역·목표 무빙 조회용
+	static const game::TestMap& Shared();
 
 private:
 	void AddBlock(const FVector& CenterCm, const FVector& SizeCm, const FRotator& Rotation, const FLinearColor& Color,

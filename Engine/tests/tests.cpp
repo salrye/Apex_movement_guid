@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "map.hpp"
 #include "moves.hpp"
 #include "movephys/movement.hpp"
 #include "movephys/simulation.hpp"
@@ -667,6 +668,149 @@ TEST("커맨드 목록: 8개 기술, 미구현 2개(탭 스트레이프·슈퍼�
     }
     CHECK(notInEngine == 2 && !g[game::index(game::Move::TapStrafe)].inEngine &&
               !g[game::index(game::Move::Superglide)].inEngine, "notInEngine=%d", notInEngine);
+}
+
+// ---------------------------------------------------------------------------
+// 가이드맵 (game/map.cpp): 각 레인을 목표 무빙으로 실제로 통과할 수 있는가
+// ---------------------------------------------------------------------------
+
+const game::TestMap& guideMap() {
+    static const game::TestMap m = game::buildTestMap();
+    return m;
+}
+
+/// 가이드맵 i 의 출발점에서 inputFn 대로 seconds 동안 달린다. lx = 레인 출발점 기준 x
+struct LaneRun {
+    Player p;
+    game::MoveTracker t;
+};
+LaneRun runLane(int guide, double seconds, const std::function<Input(const Player&, double lx, int tick)>& inputFn) {
+    const game::TestMap& m = guideMap();
+    const BoxWorld world(m.solids());
+    LaneRun r;
+    r.p.pos = m.spawns[static_cast<std::size_t>(guide)].pos;
+    r.p.onGround = true;
+    const double x0 = r.p.pos.x + 60;  // 레인 출발점 (lx = 0)
+    r.t.onTick(r.p, Input{}, 0.0, CFG);
+    const int n = static_cast<int>(std::lround(seconds / DT));
+    for (int i = 0; i < n; ++i) {
+        const Input in = inputFn(r.p, r.p.pos.x - x0, i);
+        tickPlayer(r.p, in, world, CFG, DT);
+        r.t.onTick(r.p, in, DT * (i + 1), CFG);
+    }
+    return r;
+}
+double laneX(const LaneRun& r, int guide) { return r.p.pos.x - (guideMap().spawns[static_cast<std::size_t>(guide)].pos.x + 60); }
+
+TEST("가이드맵: 6개, 숫자 키 1~6 = 슬라이드/슬라이드점프/점프슬라이드/에어스트레이프/버니합/월바운스") {
+    const game::TestMap& m = guideMap();
+    const game::Move order[] = {game::Move::Slide, game::Move::SlideJump, game::Move::JumpSlide,
+                                game::Move::AirStrafe, game::Move::BunnyHop, game::Move::WallBounce};
+    CHECK(m.guides.size() == 6, "guides=%zu", m.guides.size());
+    const BoxWorld world(m.solids());
+    for (std::size_t i = 0; i < 6; ++i) {
+        CHECK(m.guides[i].target == order[i], "guide %zu target", i);
+        const game::SpawnPoint& s = m.spawns[i];
+        CHECK(s.guide == static_cast<int>(i), "spawn %zu guide=%d", i, s.guide);
+        CHECK(m.guideAt(s.pos) == static_cast<int>(i), "spawn %zu guideAt=%d", i, m.guideAt(s.pos));
+        CHECK(world.isFree(s.pos, Hull{CFG.hullHalfWidth, CFG.standHeight}), "spawn %zu 이 벽 속", i);
+    }
+    CHECK(m.guideAt({0, 0, 0}) == -1, "테스트 구역이 가이드맵으로 판정됨");
+}
+
+TEST("가이드맵 슬라이드: 달리다 주황 띠에서 웅크리면 터널을 미끄러져 통과") {
+    const LaneRun r = runLane(0, 7.0, [](const Player&, double lx, int i) {
+        return Input{.forward = 1, .crouch = lx >= 700, .sprintToggle = i == 0};
+    });
+    CHECK(r.t.count(game::Move::Slide) == 1, "slide=%d", r.t.count(game::Move::Slide));
+    CHECK(laneX(r, 0) > 1320, "터널 통과 못 함 lx=%.0f", laneX(r, 0));
+}
+
+TEST("가이드맵 슬라이드: 서서는 터널에 못 들어간다") {
+    const LaneRun r = runLane(0, 6.0, [](const Player&, double, int i) { return Input{.forward = 1, .sprintToggle = i == 0}; });
+    CHECK(laneX(r, 0) < 1000, "서서 터널 통과 lx=%.0f", laneX(r, 0));
+}
+
+TEST("가이드맵 슬라이드 점프: 슬라이드 점프는 금색에, 그냥 달리기 점프는 용암에 착지") {
+    double landSlideJump = 0, landRunJump = 0;
+    {
+        bool air = false;
+        const LaneRun r = runLane(1, 5.0, [&](const Player& pl, double lx, int i) {
+            if (air && pl.onGround && landSlideJump == 0) landSlideJump = lx;
+            air = !pl.onGround;
+            return Input{.forward = 1, .jump = lx >= 810, .crouch = lx >= 700, .sprintToggle = i == 0};
+        });
+        CHECK(r.t.count(game::Move::SlideJump) >= 1, "slideJump=%d", r.t.count(game::Move::SlideJump));
+    }
+    {
+        bool air = false;
+        runLane(1, 5.0, [&](const Player& pl, double lx, int i) {
+            if (air && pl.onGround && landRunJump == 0) landRunJump = lx;
+            air = !pl.onGround;
+            return Input{.forward = 1, .jump = lx >= 810, .sprintToggle = i == 0};
+        });
+    }
+    CHECK(landSlideJump >= 1080, "슬라이드 점프 착지 lx=%.0f (금색 1080~)", landSlideJump);
+    CHECK(landRunJump > 990 && landRunJump < 1080, "달리기 점프 착지 lx=%.0f (용암 990~1080)", landRunJump);
+}
+
+TEST("가이드맵 점프 슬라이드: 점프 후 공중에서 웅크리면 착지 슬라이드로 터널 통과") {
+    const LaneRun r = runLane(2, 7.0, [](const Player& pl, double lx, int i) {
+        return Input{.forward = 1, .jump = lx >= 720 && lx < 800, .crouch = lx >= 800 && !pl.onGround ? true : lx >= 900,
+                     .sprintToggle = i == 0};
+    });
+    CHECK(r.t.count(game::Move::JumpSlide) == 1, "jumpSlide=%d slide=%d", r.t.count(game::Move::JumpSlide),
+          r.t.count(game::Move::Slide));
+    CHECK(laneX(r, 2) > 1600, "터널 통과 못 함 lx=%.0f", laneX(r, 2));
+}
+
+TEST("가이드맵 에어 스트레이프: 정면은 막혀 있고 왼쪽 틈으로는 지나갈 수 있다") {
+    const game::TestMap& m = guideMap();
+    const BoxWorld world(m.solids());
+    const Hull hull{CFG.hullHalfWidth, CFG.standHeight};
+    const double x0 = m.spawns[3].pos.x + 60;
+    const double yLo = m.guides[3].region.min.y;
+    CHECK(!world.isFree({x0 + 770, yLo + 300, 0}, hull), "레인 가운데가 막혀 있지 않음");
+    CHECK(world.isFree({x0 + 770, yLo + 490, 0}, hull), "왼쪽 틈으로 지나갈 수 없음");
+    // 직진하면 벽에 막힌다
+    const LaneRun r = runLane(3, 4.0, [](const Player&, double lx, int i) {
+        return Input{.forward = 1, .jump = lx >= 520, .sprintToggle = i == 0};
+    });
+    CHECK(laneX(r, 3) < 760, "직진으로 벽을 통과함 lx=%.0f", laneX(r, 3));
+}
+
+TEST("가이드맵 월 바운스: 벽에 닿아 점프하면 뒤로 튕겨 나온다") {
+    bool bounced = false;
+    const LaneRun r = runLane(5, 5.0, [&](const Player& pl, double lx, int i) {
+        const bool atWall = !pl.onGround && pl.wallContactTimer > 0.0 && !bounced;
+        if (pl.wallJumped) bounced = true;
+        return Input{.forward = bounced ? 0.0 : 1.0, .jump = (lx >= 810 && lx < 880) || atWall,
+                     .crouch = !bounced && lx >= 600 && lx < 880, .sprintToggle = i == 0};
+    });
+    CHECK(r.t.count(game::Move::WallBounce) == 1, "wallBounce=%d", r.t.count(game::Move::WallBounce));
+    CHECK(laneX(r, 5) < 1000 - CFG.hullHalfWidth - 40, "튕겨 나오지 않음 lx=%.0f", laneX(r, 5));
+}
+
+TEST("판정: 가이드맵 목표와 같은 무빙이면 isTarget, 다르면 아님") {
+    game::MoveTracker t;
+    Player p = sprinting();
+    const BoxWorld world({floorBox()});
+    t.onTick(p, Input{}, 0.0, CFG);
+    for (int i = 0; i < 20; ++i) {
+        const Input in{.forward = 1, .jump = i == 10, .crouch = true};
+        tickPlayer(p, in, world, CFG, DT);
+        t.onTick(p, in, DT * (i + 1), CFG);
+    }
+    const double now = DT * 20;
+    const game::Move slideJump = game::Move::SlideJump;
+    const game::Move wall = game::Move::WallBounce;
+    const game::Judgement good = game::judgeLatest(t, &slideJump, now);
+    const game::Judgement bad = game::judgeLatest(t, &wall, now);
+    const game::Judgement free = game::judgeLatest(t, nullptr, now);
+    CHECK(good.active && good.isTarget && good.event->move == game::Move::SlideJump, "good");
+    CHECK(bad.active && !bad.isTarget, "bad");
+    CHECK(free.active && !free.onGuide, "free");
+    CHECK(!game::judgeLatest(t, &slideJump, now + game::kJudgementTime + 0.1).active, "시간이 지나도 표시됨");
 }
 
 }  // namespace

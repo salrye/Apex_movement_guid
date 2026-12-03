@@ -6,6 +6,7 @@
 #include "InputCoreTypes.h"
 #include "MovePhysMovementComponent.h"
 #include "MovePhysTestMap.h"
+#include "map.hpp"
 #include "MovePhysUnits.h"
 #include "Misc/ConfigCacheIni.h"
 
@@ -47,6 +48,11 @@ void AMovePhysCharacter::BeginPlay()
 	Super::BeginPlay();
 	// 입력보다 이동 컴포넌트가 늦게 틱하도록: 캐릭터(입력) → 컴포넌트(물리)
 	Movement->AddTickPrerequisiteActor(this);
+	// 물리 한 틱마다 무빙 판정 (슬라이드 점프, 버니합 ...)
+	Movement->OnPhysicsTick = [this](const movephys::Player& P, const movephys::Input& In, double SimTime)
+	{
+		Tracker.onTick(P, In, SimTime, Movement->GetConfig());
+	};
 	LoadSettings();
 	RespawnAt(0);
 
@@ -68,6 +74,29 @@ void AMovePhysCharacter::RespawnAt(int32 Index)
 	ViewYaw = Spawns[Index].YawDeg;
 	ViewPitch = 0.0;
 	Movement->Respawn(Spawns[Index].Feet);
+	Tracker.reset();
+	InputLog.clear();
+}
+
+void AMovePhysCharacter::LogPressedKeys(APlayerController* PC)
+{
+	struct FLogged
+	{
+		FKey Key;
+		const char* Name;
+	};
+	static const FLogged Keys[] = {
+		{EKeys::W, "W"}, {EKeys::A, "A"}, {EKeys::S, "S"}, {EKeys::D, "D"},
+		{EKeys::LeftShift, "Shift"}, {EKeys::LeftControl, "Ctrl"}, {EKeys::SpaceBar, "Space"},
+		{EKeys::MouseScrollUp, "Wheel up"}, {EKeys::MouseScrollDown, "Wheel dn"},
+	};
+	for (const FLogged& K : Keys)
+	{
+		if (PC->WasInputKeyJustPressed(K.Key))
+		{
+			InputLog.push(K.Name, RealTime);
+		}
+	}
 }
 
 FString AMovePhysCharacter::GetAreaName() const
@@ -232,6 +261,10 @@ void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 	double Dx = 0.0;
 	double Dy = 0.0;
 	PC->GetInputMouseDelta(Dx, Dy);
+	MouseTurn += (Dx - MouseTurn) * FMath::Min(1.0, 12.0 * DeltaSeconds);
+	LogPressedKeys(PC);
+	if (PC->WasInputKeyJustPressed(EKeys::MouseScrollUp)) WheelUpFlash = 0.15;
+	if (PC->WasInputKeyJustPressed(EKeys::MouseScrollDown)) WheelDownFlash = 0.15;
 	const double DegPerInput = DegPerCount * Sensitivity;
 	ViewYaw = FMath::UnwindDegrees(ViewYaw + Dx * DegPerInput);
 	ViewPitch = FMath::Clamp(ViewPitch + Dy * DegPerInput, -MaxPitch, MaxPitch);
@@ -255,13 +288,24 @@ void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 	{
 		RespawnAt(SpawnIndex);
 	}
-	const FKey AreaKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven};
+	// 구역 선택: 1~6 = 가이드맵, 7~9·0 = 테스트 구역, [ / ] = 이전 / 다음 구역 (전체 순환)
+	const FKey AreaKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
+	                         EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero};
 	for (int32 i = 0; i < UE_ARRAY_COUNT(AreaKeys); ++i)
 	{
 		if (PC->WasInputKeyJustPressed(AreaKeys[i]))
 		{
 			RespawnAt(i);
 		}
+	}
+	const int32 AreaCount = AMovePhysTestMap::GetSpawnPoints().Num();
+	if (PC->WasInputKeyJustPressed(EKeys::RightBracket))
+	{
+		RespawnAt((SpawnIndex + 1) % AreaCount);
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::LeftBracket))
+	{
+		RespawnAt((SpawnIndex + AreaCount - 1) % AreaCount);
 	}
 	if (PC->WasInputKeyJustPressed(EKeys::V))
 	{
@@ -313,11 +357,20 @@ void AMovePhysCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	RealTime += DeltaSeconds;
+	WheelUpFlash = FMath::Max(0.0, WheelUpFlash - DeltaSeconds);
+	WheelDownFlash = FMath::Max(0.0, WheelDownFlash - DeltaSeconds);
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
 		HandleKeys(PC, DeltaSeconds);
 	}
 	UpdateCamera();
+
+	// 지금 어느 가이드맵에 있는가 (위치 기준)
+	if (const movephys::Player* P = Movement->GetPlayer())
+	{
+		CurrentGuide = AMovePhysTestMap::Shared().guideAt(P->pos);
+	}
 
 	// 3인칭: 충돌 박스와 속도 방향 표시
 	if (bThirdPerson)

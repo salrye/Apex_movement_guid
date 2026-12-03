@@ -51,7 +51,7 @@ endif()
 # 테스트
 enable_testing()
 # 기술 성공 판정(game/moves.cpp)은 raylib 와 무관하므로 테스트에도 넣는다
-add_executable(movephys_tests tests/tests.cpp game/moves.cpp)
+add_executable(movephys_tests tests/tests.cpp game/moves.cpp game/map.cpp)
 target_include_directories(movephys_tests PRIVATE game)
 target_link_libraries(movephys_tests PRIVATE movephys)
 movephys_warnings(movephys_tests)

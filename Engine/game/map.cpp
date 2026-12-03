@@ -5,6 +5,7 @@
 namespace game {
 
 using movephys::AABB;
+using movephys::Vec3;
 
 std::vector<AABB> TestMap::solids() const {
     std::vector<AABB> out;
@@ -14,24 +15,148 @@ std::vector<AABB> TestMap::solids() const {
     return out;
 }
 
+int TestMap::guideAt(const Vec3& pos) const {
+    for (std::size_t i = 0; i < guides.size(); ++i) {
+        const AABB& r = guides[i].region;
+        if (pos.x >= r.min.x && pos.x <= r.max.x && pos.y >= r.min.y && pos.y <= r.max.y && pos.z >= r.min.z &&
+            pos.z <= r.max.z) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+const MapBlock* TestMap::floor() const {
+    for (const MapBlock& b : blocks) {
+        if (b.kind == BlockKind::Floor) return &b;
+    }
+    return nullptr;
+}
+
+namespace {
+
+constexpr double kHalf = 4096.0;     // 테스트 구역: x, y 모두 -4096 ~ 4096
+constexpr double kEastX = 10240.0;   // 가이드맵 구역: 테스트 구역 동쪽 벽(x=4096) 너머 ~ x=10240
+constexpr double kGuideX0 = kHalf + 64.0;
+constexpr double kLaneStartX = kGuideX0 + 140.0;  // 레인 출발점 (lx = 0)
+constexpr double kLaneWidth = 600.0;
+constexpr double kLanePitch = 640.0;  // 레인 + 칸막이 간격
+constexpr double kLaneY0 = -2000.0;
+constexpr double kDividerHeight = 320.0;
+constexpr double kStripHeight = 2.0;  // 바닥 색 띠 두께 (충돌 없음)
+constexpr double kCeilingZ = 56.0;    // 터널 천장: 선 키(72)는 못 들어가고 웅크린 키(48)는 통과
+constexpr Rgba kWallColor{70, 75, 90, 255};
+constexpr Rgba kLaneWallColor{85, 90, 110, 255};
+constexpr Rgba kObstacleColor{150, 100, 200, 255};
+constexpr Rgba kLavaColor{110, 25, 25, 255};
+
+}  // namespace
+
 TestMap buildTestMap() {
     TestMap m;
     auto solid = [&](AABB box, Rgba c) { m.blocks.push_back({box, c, BlockKind::Solid}); };
     auto decor = [&](AABB box, Rgba c) { m.blocks.push_back({box, c, BlockKind::Decor}); };
 
-    constexpr double half = 4096.0;  // 맵 크기: 8192u x 8192u (약 208m)
-    constexpr Rgba wallColor{70, 75, 90, 255};
+    // 바닥 (윗면 z=0): 테스트 구역 + 가이드맵 구역
+    m.blocks.push_back({AABB::fromSize(-kHalf, -kHalf, -64, kEastX + kHalf, 2 * kHalf, 64), {40, 44, 52, 255}, BlockKind::Floor});
 
-    // 바닥 (윗면 z=0) — 렌더링은 격자로 따로 그린다
-    m.blocks.push_back({AABB::fromSize(-half, -half, -64, 2 * half, 2 * half, 64), {40, 44, 52, 255}, BlockKind::Floor});
+    // 외곽 벽 (남·북은 가이드맵 구역까지 이어진다)
+    solid(AABB::fromSize(-kHalf - 64, -kHalf - 64, 0, kEastX + kHalf + 128, 64, 512), kWallColor);
+    solid(AABB::fromSize(-kHalf - 64, kHalf, 0, kEastX + kHalf + 128, 64, 512), kWallColor);
+    solid(AABB::fromSize(-kHalf - 64, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);
+    solid(AABB::fromSize(kHalf, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);   // 테스트 구역 | 가이드맵 구역
+    solid(AABB::fromSize(kEastX, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);
 
-    // 외곽 벽
-    solid(AABB::fromSize(-half - 64, -half - 64, 0, 2 * half + 128, 64, 512), wallColor);
-    solid(AABB::fromSize(-half - 64, half, 0, 2 * half + 128, 64, 512), wallColor);
-    solid(AABB::fromSize(-half - 64, -half, 0, 64, 2 * half, 512), wallColor);
-    solid(AABB::fromSize(half, -half, 0, 64, 2 * half, 512), wallColor);
+    // =======================================================================
+    // 가이드맵: 레인 6개. 모두 +x 방향으로 달린다. 바닥 색 띠 = 그 자리에서 할 입력
+    // =======================================================================
+    struct Lane {
+        double yLo, yHi;
+    };
+    auto lane = [](int i) {
+        const double lo = kLaneY0 + kLanePitch * i;
+        return Lane{lo, lo + kLaneWidth};
+    };
+    // 레인 사이 칸막이 벽
+    for (int i = 0; i <= 6; ++i) {
+        const double y = kLaneY0 + kLanePitch * i - 36.0;
+        solid(AABB::fromSize(kGuideX0, y, 0, kEastX - kGuideX0, 32, kDividerHeight), kLaneWallColor);
+    }
+    // lx = 출발점 기준 x 거리. 레인 폭 전체(가장자리 40u 제외)에 띠를 깐다
+    auto strip = [&](int i, double lx0, double lx1, Rgba c) {
+        const Lane l = lane(i);
+        decor(AABB{{kLaneStartX + lx0, l.yLo + 40, 0}, {kLaneStartX + lx1, l.yHi - 40, kStripHeight}}, c);
+    };
+    auto block = [&](int i, double lx0, double lx1, double yOff0, double yOff1, double z0, double z1, Rgba c) {
+        const Lane l = lane(i);
+        solid(AABB{{kLaneStartX + lx0, l.yLo + yOff0, z0}, {kLaneStartX + lx1, l.yLo + yOff1, z1}}, c);
+    };
+    auto addGuide = [&](int i, Move target, const char* name) {
+        const Lane l = lane(i);
+        m.guides.push_back({target, name, AABB{{kGuideX0, l.yLo, -100}, {kEastX, l.yHi, 2000}}});
+        m.spawns.push_back({std::string("Guide: ") + name, {kLaneStartX - 60, (l.yLo + l.yHi) * 0.5, 0}, 0.0,
+                            static_cast<int>(m.guides.size()) - 1});
+    };
 
-    // [1] 직선 주로: 256u 마다 거리 표시 기둥 (충돌 없음) — 속도감 확인용
+    // [1] 슬라이드: 달려서 → 웅크리면 슬라이드 → 낮은 터널(천장 56u)을 미끄러져 통과
+    strip(0, 0, 700, strip::kSprint);
+    strip(0, 700, 1000, strip::kCrouch);
+    block(0, 1000, 1300, 0, kLaneWidth, kCeilingZ, 140, kObstacleColor);
+    strip(0, 1000, 1300, strip::kCrouch);
+    strip(0, 1300, 1500, strip::kGoal);
+    addGuide(0, Move::Slide, "Slide");
+
+    // [2] 슬라이드 점프: 주황 띠에서 슬라이드 → 바로 빨간 띠에서 점프 → 허들(40u)과 용암 띠를 넘어 금색에 착지.
+    //     슬라이드는 마찰로 금방 느려지므로 슬라이드 시작 직후에 점프해야 멀리 간다
+    strip(1, 0, 700, strip::kSprint);
+    strip(1, 700, 800, strip::kCrouch);
+    strip(1, 800, 880, strip::kJump);
+    block(1, 950, 990, 0, kLaneWidth, 0, 40, kObstacleColor);
+    strip(1, 990, 1080, kLavaColor);
+    strip(1, 1080, 1400, strip::kGoal);
+    addGuide(1, Move::SlideJump, "Slide Jump");
+
+    // [3] 점프 슬라이드: 빨간 띠에서 점프 → 공중에서 Ctrl → 주황 띠에 웅크린 채 착지 → 터널로 미끄러진다
+    strip(2, 0, 700, strip::kSprint);
+    strip(2, 700, 800, strip::kJump);
+    strip(2, 950, 1100, strip::kCrouch);
+    block(2, 1100, 1600, 0, kLaneWidth, kCeilingZ, 140, kObstacleColor);
+    strip(2, 1100, 1600, strip::kCrouch);
+    strip(2, 1600, 1800, strip::kGoal);
+    addGuide(2, Move::JumpSlide, "Jump Slide");
+
+    // [4] 에어 스트레이프: 정면이 벽으로 막혀 있고 왼쪽(+y)으로만 빠져나갈 수 있다.
+    //     점프 후 W 를 떼고 A + 마우스 왼쪽으로 공중에서 휘어 금색 띠(왼쪽)에 착지
+    strip(3, 0, 500, strip::kSprint);
+    strip(3, 500, 600, strip::kJump);
+    block(3, 750, 790, 0, 380, 0, kDividerHeight, kObstacleColor);
+    {
+        const Lane l = lane(3);
+        decor(AABB{{kLaneStartX + 900, l.yLo + 380, 0}, {kLaneStartX + 1150, l.yHi - 20, kStripHeight}}, strip::kGoal);
+    }
+    addGuide(3, Move::AirStrafe, "Air Strafe");
+
+    // [5] 버니합: 슬라이드 점프 후, 빨간 띠마다 착지 순간 점프 (휠 다운 연타)
+    strip(4, 0, 500, strip::kSprint);
+    strip(4, 500, 700, strip::kCrouch);
+    for (int k = 0; k < 10; ++k) strip(4, 950 + 300.0 * k, 1010 + 300.0 * k, strip::kJump);
+    strip(4, 3800, 4000, strip::kGoal);
+    addGuide(4, Move::BunnyHop, "Bunny Hop");
+
+    // [6] 월 바운스: 슬라이드 점프로 벽에 붙고(보라 띠 위 공중), 벽에 닿은 상태에서 점프 → 뒤로 튕겨 금색 띠에 착지
+    strip(5, 0, 600, strip::kSprint);
+    strip(5, 600, 700, strip::kCrouch);
+    strip(5, 700, 800, strip::kGoal);
+    strip(5, 800, 880, strip::kJump);
+    strip(5, 900, 1000, strip::kWall);
+    block(5, 1000, 1060, 0, kLaneWidth, 0, kDividerHeight, strip::kWall);
+    addGuide(5, Move::WallBounce, "Wall Bounce");
+
+    // =======================================================================
+    // 테스트 구역
+    // =======================================================================
+
+    // 직선 주로: 256u 마다 거리 표시 기둥 (충돌 없음) — 속도감 확인용
     for (int i = 0; i <= 14; ++i) {
         const double x = 256.0 * i;
         const Rgba c = (i % 4 == 0) ? Rgba{240, 240, 240, 255} : Rgba{140, 140, 150, 255};
@@ -40,7 +165,7 @@ TestMap buildTestMap() {
     }
     m.spawns.push_back({"Straight track", {0, 0, 0}, 0.0});
 
-    // [2] 계단: 16u 높이 6단 → 높이 96 플랫폼 (걸어서 오르기 / 내려올 때 바닥에 붙기)
+    // 계단: 16u 높이 6단 → 높이 96 플랫폼 (걸어서 오르기 / 내려올 때 바닥에 붙기)
     for (int i = 0; i < 6; ++i) {
         const double x = 200.0 + 48.0 * i;
         const unsigned char shade = static_cast<unsigned char>(110 + 15 * i);
@@ -48,7 +173,7 @@ TestMap buildTestMap() {
     }
     m.spawns.push_back({"Stairs", {0, 1360, 0}, 0.0});
 
-    // [3] 턱 높이 비교: 40(걸어서 X, 점프 O), 56(점프), 70(웅크리며 점프만), 90(불가)
+    // 턱 높이 비교: 40(걸어서 X, 점프 O), 56(점프), 70(웅크리며 점프만), 90(불가)
     const double heights[] = {40, 56, 70, 90};
     const Rgba ledgeColors[] = {{90, 200, 120, 255}, {230, 210, 80, 255}, {240, 140, 60, 255}, {220, 70, 70, 255}};
     for (int k = 0; k < 4; ++k) {
@@ -56,18 +181,18 @@ TestMap buildTestMap() {
     }
     m.spawns.push_back({"Ledges 40/56/70/90", {0, -1360, 0}, 0.0});
 
-    // [4] 슬라이드 터널: 천장 높이 56 (선 키 72 는 못 들어가고, 웅크리기/슬라이드로 통과)
+    // 슬라이드 터널: 천장 높이 56 (선 키 72 는 못 들어가고, 웅크리기/슬라이드로 통과)
     constexpr Rgba tunnelColor{150, 100, 200, 255};
     solid(AABB::fromSize(-2800, -112, 0, 800, 32, 200), tunnelColor);
     solid(AABB::fromSize(-2800, 80, 0, 800, 32, 200), tunnelColor);
     solid(AABB::fromSize(-2800, -80, 56, 800, 160, 144), {120, 80, 170, 255});
     m.spawns.push_back({"Slide tunnel", {-3400, 0, 0}, 0.0});
 
-    // [5] 얇은 벽(4u): 고속에서 벽을 뚫지 않는지 확인
+    // 얇은 벽(4u): 고속에서 벽을 뚫지 않는지 확인
     solid(AABB::fromSize(-1200, -2800, 0, 4, 800, 256), {220, 80, 80, 255});
     m.spawns.push_back({"Thin wall", {-2600, -2400, 0}, 0.0});
 
-    // [6] 기둥 숲: 에어 스트레이프로 돌아다니기
+    // 기둥 숲: 에어 스트레이프로 돌아다니기
     for (int i = 0; i < 5; ++i) {
         for (int j = 0; j < 5; ++j) {
             solid(AABB::fromSize(1600.0 + 300.0 * i, 1600.0 + 300.0 * j, 0, 64, 64, 256), {120, 120, 135, 255});

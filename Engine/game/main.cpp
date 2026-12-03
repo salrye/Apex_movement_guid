@@ -114,7 +114,7 @@ private:
     std::size_t head_ = 0;
 };
 
-void drawHelp(int x, int y, const game::TestMap& map) {
+void drawHelp(int x, int y, const char* areaName) {
     static const char* lines[] = {
         "W / Wheel up        forward (wheel = 1 tick)",
         "S                   back",
@@ -136,18 +136,73 @@ void drawHelp(int x, int y, const game::TestMap& map) {
         "F2                  move commands (Up/Down)",
         "F3                  key display on/off",
         "",
-        "Areas:",
+        "1-6                 guide maps (one move each)",
+        "7-9, 0              test areas",
+        "[ / ]               previous / next area",
     };
     const int lineH = 20;
-    const int count = static_cast<int>(std::size(lines)) + static_cast<int>(map.spawns.size());
+    const int count = static_cast<int>(std::size(lines)) + 1;
     DrawRectangle(x - 10, y - 10, 420, count * lineH + 20, {0, 0, 0, 160});
     int row = 0;
     for (const char* line : lines) DrawText(line, x, y + lineH * row++, 16, RAYWHITE);
-    char buf[96];
-    for (std::size_t i = 0; i < map.spawns.size(); ++i) {
-        std::snprintf(buf, sizeof buf, "%zu                   %s", i + 1, map.spawns[i].name.c_str());
-        DrawText(buf, x, y + lineH * row++, 16, SKYBLUE);
+    DrawText(TextFormat("now: %s", areaName), x, y + lineH * row, 16, SKYBLUE);
+}
+
+// ---------------------------------------------------------------------------
+// 가이드맵 안내 (위쪽 가운데) + 판정 (화면 가운데)
+// ---------------------------------------------------------------------------
+
+Color moveColor(game::Move m);
+
+void drawGuidePanel(int sw, const game::GuideArea& area, int guideIndex, int guideCount, const game::MoveTracker& tracker) {
+    const game::MoveGuide& g = game::moveGuides()[game::index(area.target)];
+    int steps = 0;
+    for (const char* s : g.steps) {
+        if (s && *s) ++steps;
     }
+    const int w = 620;
+    const int x = (sw - w) / 2;
+    const int y = 12;
+    const int h = 66 + steps * 22 + 50;
+    DrawRectangle(x, y, w, h, {12, 14, 20, 210});
+    DrawRectangle(x, y, 6, h, moveColor(area.target));
+    DrawText(TextFormat("GUIDE %d/%d", guideIndex + 1, guideCount), x + 18, y + 10, 16, GRAY);
+    DrawText(area.name.c_str(), x + 18, y + 30, 28, moveColor(area.target));
+    const int success = tracker.count(area.target);
+    const char* s = TextFormat("success %d", success);
+    DrawText(s, x + w - 18 - MeasureText(s, 22), y + 34, 22, success > 0 ? GREEN : GRAY);
+    int sy = y + 68;
+    int step = 1;
+    for (const char* line : g.steps) {
+        if (!line || !*line) continue;
+        DrawText(TextFormat("%d.  %s", step++, line), x + 22, sy, 18, RAYWHITE);
+        sy += 22;
+    }
+    DrawText(g.tip, x + 22, sy + 4, 16, {200, 200, 140, 255});
+    // 바닥 색 띠 범례
+    const struct {
+        game::Rgba c;
+        const char* t;
+    } legend[] = {{game::strip::kSprint, "sprint"}, {game::strip::kCrouch, "crouch"}, {game::strip::kJump, "jump"},
+                  {game::strip::kWall, "wall"}, {game::strip::kGoal, "goal"}};
+    int lx = x + 22;
+    for (const auto& l : legend) {
+        DrawRectangle(lx, sy + 30, 14, 10, {l.c.r, l.c.g, l.c.b, 255});
+        DrawText(l.t, lx + 20, sy + 27, 16, LIGHTGRAY);
+        lx += 100;
+    }
+}
+
+void drawJudgement(int sw, int sh, const game::Judgement& j) {
+    if (!j.active) return;
+    const float alpha = f(std::clamp((game::kJudgementTime - j.age) / 0.5, 0.0, 1.0));
+    const int y = sh / 2 + 90;
+    Color c = Fade(moveColor(j.event->move), alpha);
+    DrawText(j.event->text.c_str(), (sw - MeasureText(j.event->text.c_str(), 40)) / 2, y, 40, c);
+    if (!j.onGuide) return;
+    const char* msg = j.isTarget ? "GOOD!  this map's move"
+                                 : TextFormat("NOT THIS MAP'S MOVE  -  target: %s", game::moveGuides()[game::index(j.target)].name);
+    DrawText(msg, (sw - MeasureText(msg, 26)) / 2, y + 48, 26, Fade(j.isTarget ? GREEN : ORANGE, alpha));
 }
 
 // ---------------------------------------------------------------------------
@@ -183,11 +238,29 @@ void drawKey(Rectangle r, const char* label, bool down, const char* sub = nullpt
     }
 }
 
-/// (x, y) = 왼쪽 위. 크기 약 260 x 210
-void drawKeyDisplay(float x, float y, const KeyDisplay& kd, const Player& p) {
+/// (x, y) = 왼쪽 위. 크기 약 285 x 350 (키 + 최근 입력 순서)
+void drawKeyDisplay(float x, float y, const KeyDisplay& kd, const Player& p, const game::InputLog& log, double now) {
     constexpr float k = 50.0f;  // 키 한 칸
     constexpr float g = 6.0f;   // 간격
-    DrawRectangleRec({x - 10, y - 30, 3 * (k + g) + 96 + 20, 3 * (k + g) + 66}, {0, 0, 0, 120});
+    DrawRectangleRec({x - 10, y - 30, 3 * (k + g) + 96 + 20, 3 * (k + g) + 66 + 140}, {0, 0, 0, 120});
+
+    // 최근 입력 순서: 위가 최신. +초 = 바로 앞 입력과의 간격
+    const float hy = y + 3 * (k + g) + 46;
+    DrawText("RECENT INPUT (gap)", static_cast<int>(x), static_cast<int>(hy), 14, GRAY);
+    const auto& entries = log.entries();
+    int row = 0;
+    for (int i = static_cast<int>(entries.size()) - 1; i >= 0 && row < 6; --i, ++row) {
+        const game::InputPress& e = entries[static_cast<std::size_t>(i)];
+        const double age = now - e.time;
+        const float a = f(std::clamp(1.0 - (age - 3.0) / 3.0, 0.25, 1.0));
+        const int ry = static_cast<int>(hy) + 20 + 18 * row;
+        DrawText(e.key, static_cast<int>(x) + 6, ry, 16, Fade(RAYWHITE, a));
+        if (i > 0) {
+            DrawText(TextFormat("+%.2fs", e.time - entries[static_cast<std::size_t>(i - 1)].time), static_cast<int>(x) + 100,
+                     ry, 16, Fade(SKYBLUE, a));
+        }
+        DrawText(TextFormat("%.1fs ago", age), static_cast<int>(x) + 180, ry, 14, Fade(GRAY, a));
+    }
     DrawText("INPUT", static_cast<int>(x), static_cast<int>(y) - 22, 16, GRAY);
 
     const float wx = x + 3 * (k + g);  // 휠 열
@@ -555,7 +628,7 @@ int main() {
     double timeScale = 1.0;
     bool paused = false;
     bool thirdPerson = false;
-    bool showHelp = true;
+    bool showHelp = false;  // F1. 가이드맵 안내(위)와 입력 창(오른쪽 아래)이 기본으로 보이므로 처음엔 숨긴다
     // 프레임 사이에 들어온 "누른 순간" 입력을 다음 틱까지 기억 (프레임이 틱보다 빠르면 놓칠 수 있으므로)
     bool pendingJump = false;           // 점프 (특히 휠 다운)
     bool pendingForward = false;        // 휠 업: 다음 한 틱 동안 전진 입력
@@ -569,6 +642,7 @@ int main() {
     bool showMoves = false;          // F2 커맨드 창
     std::size_t selectedMove = 0;
     game::MoveTracker tracker;
+    game::InputLog inputLog;
 
     auto respawn = [&](std::size_t index) {
         spawnIndex = index;
@@ -580,6 +654,7 @@ int main() {
         eyeOffset = kStandEye;
         graph.clear();
         tracker.reset();
+        inputLog.clear();
     };
 
     auto setMenuOpen = [&](bool open) {
@@ -646,9 +721,24 @@ int main() {
         if (playing) {
             if (IsKeyPressed(KEY_SPACE)) pendingJump = true;
             if (IsKeyPressed(KEY_R)) respawn(spawnIndex);
-            for (std::size_t i = 0; i < map.spawns.size() && i < 9; ++i) {
-                if (IsKeyPressed(KEY_ONE + static_cast<int>(i))) respawn(i);
+            // 구역: 1~6 = 가이드맵, 7~9·0 = 테스트 구역, [ / ] = 이전 / 다음 (전체 순환)
+            for (std::size_t i = 0; i < map.spawns.size() && i < 10; ++i) {
+                if (IsKeyPressed(i == 9 ? KEY_ZERO : KEY_ONE + static_cast<int>(i))) respawn(i);
             }
+            if (IsKeyPressed(KEY_RIGHT_BRACKET)) respawn((spawnIndex + 1) % map.spawns.size());
+            if (IsKeyPressed(KEY_LEFT_BRACKET)) respawn((spawnIndex + map.spawns.size() - 1) % map.spawns.size());
+            // 입력 기록 (커맨드 순서 확인용)
+            const double realNow = GetTime();
+            const struct {
+                int key;
+                const char* name;
+            } logged[] = {{KEY_W, "W"}, {KEY_A, "A"}, {KEY_S, "S"}, {KEY_D, "D"}, {KEY_LEFT_SHIFT, "Shift"},
+                          {KEY_LEFT_CONTROL, "Ctrl"}, {KEY_SPACE, "Space"}};
+            for (const auto& k : logged) {
+                if (IsKeyPressed(k.key)) inputLog.push(k.name, realNow);
+            }
+            if (wheel > 0.0f) inputLog.push("Wheel up", realNow);
+            if (wheel < 0.0f) inputLog.push("Wheel dn", realNow);
             if (IsKeyPressed(KEY_P)) paused = !paused;
             if (IsKeyPressed(KEY_T)) timeScale = timeScale == 1.0 ? 0.25 : 1.0;
             if (IsKeyPressed(KEY_V)) thirdPerson = !thirdPerson;
@@ -720,7 +810,11 @@ int main() {
         ClearBackground({18, 20, 26, 255});
 
         BeginMode3D(cam);
-        DrawPlane({0.0f, -0.01f, 0.0f}, {f(8192 * kUnitToMeter), f(8192 * kUnitToMeter)}, {40, 44, 52, 255});
+        if (const game::MapBlock* fl = map.floor()) {  // 바닥: 테스트 구역 + 가이드맵 구역 전체
+            const Vec3 c = (fl->box.min + fl->box.max) * 0.5;
+            const Vec3 s = fl->box.max - fl->box.min;
+            DrawPlane(toRl({c.x, c.y, -0.4}), {f(s.x * kUnitToMeter), f(s.y * kUnitToMeter)}, toColor(fl->color));
+        }
         DrawGrid(64, f(128 * kUnitToMeter));  // 한 칸 = 128u
         for (const game::MapBlock& b : map.blocks) {
             if (b.kind == game::BlockKind::Floor) continue;
@@ -792,11 +886,18 @@ int main() {
 
         graph.draw(24.0f, f(sh - 150), 420.0f, 126.0f, cfg);
         drawMoveFeed(24, 205, tracker, sim.time());
-        if (showKeys) drawKeyDisplay(f(sw / 2 - 130), f(sh - 220), keyDisplay, p);
+        // 가이드맵: 위쪽에 목표 무빙 안내, 가운데에 판정
+        const int guide = map.guideAt(p.pos);
+        const game::Move* guideTarget = guide >= 0 ? &map.guides[static_cast<std::size_t>(guide)].target : nullptr;
+        if (guide >= 0 && !showMoves) {
+            drawGuidePanel(sw, map.guides[static_cast<std::size_t>(guide)], guide, static_cast<int>(map.guides.size()), tracker);
+        }
+        drawJudgement(sw, sh, game::judgeLatest(tracker, guideTarget, sim.time()));
+        if (showKeys) drawKeyDisplay(f(sw - 300), f(sh - 360), keyDisplay, p, inputLog, GetTime());
         if (showMoves) {
             drawMoveWindow(sw, sh, selectedMove, tracker, sim.time());
         } else if (showHelp) {
-            drawHelp(sw - 440, 130, map);
+            drawHelp(sw - 440, 130, map.spawns[spawnIndex].name.c_str());
         }
         if (!thirdPerson) DrawCircle(sw / 2, sh / 2, 2.5f, RAYWHITE);
         if (menu.open) {
