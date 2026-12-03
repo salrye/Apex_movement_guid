@@ -12,6 +12,7 @@
 		}
 	],
 	"Plugins": [
-		{ "Name": "MovePhys", "Enabled": true }
+		{ "Name": "MovePhys", "Enabled": true },
+		{ "Name": "AndroidFileServer", "Enabled": false }
 	]
 }
