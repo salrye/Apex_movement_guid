@@ -259,6 +259,7 @@ bool isVertical(const Zipline& z, const MovementConfig& cfg) {
 }
 
 void detachZipline(Player& p, ZipEvent why, const MovementConfig& cfg) {
+    p.zipLastLine = p.zipline;
     p.zipline = -1;
     p.zipCooldown = cfg.ziplineRegrabCooldown;
     p.zipEvent = why;
@@ -275,8 +276,12 @@ void attachZipline(Player& p, int index, double t, const Zipline& z, const YawBa
         const double facing = basis.forward.x * dir.x + basis.forward.y * dir.y;
         p.zipDir = facing > 1e-6 ? 1.0 : (facing < -1e-6 ? -1.0 : (p.vel.dot(dir) >= 0.0 ? 1.0 : -1.0));
     }
-    // 줄 방향으로 이미 움직이던 속도는 이어받는다
-    p.zipSpeed = std::max(0.0, p.vel.dot(dir * p.zipDir));
+    // 줄로 뛰어들기: 줄 방향으로 움직이던 속도를 이어받고, ziplineCarryStart 를 넘는 만큼은 한 번 더 얹는다.
+    // 목표 속도보다 빠르면 천천히(ziplineOverspeedDecay) 줄어든다
+    const double along = std::max(0.0, p.vel.dot(dir * p.zipDir));
+    p.zipEntrySpeed = along;
+    p.zipSpeed = p.zipVertical ? along : along + std::max(0.0, along - cfg.ziplineCarryStart);
+    p.zipRideTime = 0.0;
     p.zipline = index;
     p.zipT = t;
     p.pos = pointAt(z, t) - Vec3{0, 0, cfg.ziplineHangHeight};
@@ -305,23 +310,25 @@ void rideZipline(Player& p, const Input& in, bool crouchPressed, const YawBasis&
 
     // 목표 속도로 가속/감속
     const double target = p.zipVertical ? cfg.verticalZiplineSpeed : cfg.ziplineSpeed;
-    const double step = cfg.ziplineAccel * dt;
-    p.zipSpeed = p.zipSpeed < target ? std::min(target, p.zipSpeed + step) : std::max(target, p.zipSpeed - step);
+    p.zipSpeed = p.zipSpeed < target ? std::min(target, p.zipSpeed + cfg.ziplineAccel * dt)
+                                     : std::max(target, p.zipSpeed - cfg.ziplineOverspeedDecay * dt);
     const Vec3 rideVel = dir * (p.zipDir * p.zipSpeed);
     (void)in;
 
-    // 점프: 줄 속도를 그대로 가지고 위로 뛰어 내린다 (집라인 점프)
+    // 점프: 줄 속도를 그대로 가지고 위로 뛰어 내린다 (집라인 점프).
+    // 잡은 직후(ziplineSuperJumpWindow 안)에 뛰면 슈퍼 점프: 훨씬 높이, 시선 방향으로 더 멀리
     if (p.jumpBuffer > 0.0) {
+        const bool super = !p.zipVertical && p.zipRideTime <= cfg.ziplineSuperJumpWindow;
         p.vel = rideVel;
-        p.vel.z = std::max(p.vel.z, cfg.ziplineJumpSpeed);
-        if (p.zipVertical) {  // 수직 줄에서는 시선 방향으로 밀어 줘야 줄에서 떨어진다
-            p.vel.x += basis.forward.x * cfg.ziplineJumpPush;
-            p.vel.y += basis.forward.y * cfg.ziplineJumpPush;
-        }
+        p.vel.z = std::max(p.vel.z, super ? cfg.ziplineSuperJumpSpeed : cfg.ziplineJumpSpeed);
+        const double push = super ? cfg.ziplineSuperJumpPush : (p.zipVertical ? cfg.ziplineJumpPush : 0.0);
+        p.vel.x += basis.forward.x * push;  // 수직 줄에서는 이 힘으로 줄에서 떨어진다
+        p.vel.y += basis.forward.y * push;
         p.jumpBuffer = 0.0;
-        detachZipline(p, ZipEvent::Jump, cfg);
+        detachZipline(p, super ? ZipEvent::SuperJump : ZipEvent::Jump, cfg);
         return;
     }
+    p.zipRideTime += dt;
     // 웅크리기를 누른 순간: 그냥 놓고 떨어진다
     if (crouchPressed) {
         p.vel = rideVel;
@@ -360,7 +367,7 @@ void rideZipline(Player& p, const Input& in, bool crouchPressed, const YawBasis&
 }  // namespace
 
 int findGrabbableZipline(const Player& p, const CollisionWorld& world, const MovementConfig& cfg, double* outT) {
-    if (p.onZipline() || p.zipCooldown > 0.0) return -1;
+    if (p.onZipline()) return -1;
     const Vec3 hands = p.pos + Vec3{0, 0, cfg.ziplineHangHeight};
     const Hull standing{cfg.hullHalfWidth, cfg.standHeight};
     const auto& lines = world.ziplines();
@@ -368,6 +375,7 @@ int findGrabbableZipline(const Player& p, const CollisionWorld& world, const Mov
     double bestDist = cfg.ziplineGrabRadius;
     double bestT = 0.0;
     for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (p.zipCooldown > 0.0 && static_cast<int>(i) == p.zipLastLine) continue;  // 방금 내린 줄만 잠깐 못 잡는다
         const double t = closestT(lines[i], hands);
         const double dist = (pointAt(lines[i], t) - hands).length();
         if (dist > bestDist) continue;

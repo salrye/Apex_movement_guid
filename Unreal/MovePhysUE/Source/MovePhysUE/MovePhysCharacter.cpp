@@ -289,7 +289,7 @@ void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 	{
 		RespawnAt(SpawnIndex);
 	}
-	// 구역 선택: 1~8 = 가이드맵, 9·0 = 테스트 구역, [ / ] = 이전 / 다음 구역 (전체 순환)
+	// 구역 선택: 1~9·0 = 가이드맵 1~10, 가이드맵 11·테스트 구역은 [ / ] = 이전 / 다음 구역 (전체 순환)
 	const FKey AreaKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
 	                         EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero};
 	for (int32 i = 0; i < UE_ARRAY_COUNT(AreaKeys); ++i)

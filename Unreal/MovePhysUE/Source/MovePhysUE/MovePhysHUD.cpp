@@ -29,6 +29,9 @@ namespace
 		case game::Move::WallBounce: return FLinearColor(0.9f, 0.47f, 0.9f);
 		case game::Move::ZipJump: return FLinearColor(0.35f, 0.78f, 0.94f);
 		case game::Move::VerticalZip: return FLinearColor(0.47f, 0.9f, 0.78f);
+		case game::Move::ZipEntry: return FLinearColor(0.43f, 0.67f, 1.0f);
+		case game::Move::ZipSuperJump: return FLinearColor(1.0f, 0.94f, 0.47f);
+		case game::Move::ZipCrouch: return FLinearColor(0.67f, 0.78f, 1.0f);
 		default: return FLinearColor(0.8f, 0.8f, 0.8f);
 		}
 	}
@@ -426,8 +429,8 @@ void AMovePhysHUD::DrawHelp(float X, float Y)
 		TEXT("Space / Wheel dn  jump (wheel = bhop)"),
 		TEXT("Ctrl              crouch / slide"),
 		TEXT("E                 grab zipline (Space jump off, Ctrl drop)"),
-		TEXT("1-8               guide maps (one move each)"),
-		TEXT("9, 0              test areas   [ / ] prev/next"),
+		TEXT("1-9, 0            guide maps 1-10 (one move each)"),
+		TEXT("[ / ]             prev/next (guide 11, test areas)"),
 		TEXT("R  respawn   V  3rd person"),
 		TEXT("T  slow x0.25   P  pause"),
 		TEXT("F2 physics tick rate"),

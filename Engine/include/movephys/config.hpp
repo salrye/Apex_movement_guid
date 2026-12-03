@@ -46,6 +46,14 @@ struct MovementConfig {
     double verticalZiplineMinZ = 0.9;     // 줄 방향의 |z| 가 이 이상이면 수직 집라인
     double verticalZiplineExitUp = 200.0;   // 수직 집라인 꼭대기에서 내릴 때 위쪽 속도
     double verticalZiplineExitPush = 250.0; // 수직 집라인 꼭대기에서 내릴 때 시선 방향(수평) 속도
+    // 줄로 뛰어들기: 줄 방향으로 이 속도보다 빠르게 들어오면 넘는 만큼을 줄 속도에 한 번 더 얹는다
+    //   잡을 때 줄 속도 = 들어온 속도 + max(0, 들어온 속도 - ziplineCarryStart)
+    double ziplineCarryStart = 200.0;
+    double ziplineOverspeedDecay = 40.0; // 목표 속도보다 빠를 때 줄어드는 빠르기 (u/s^2). 가속보다 훨씬 느리다
+    // 슈퍼 점프: 줄을 잡은 뒤 이 시간 안에 점프하면 훨씬 높이·멀리 뛴다
+    double ziplineSuperJumpWindow = 0.1;  // 초 (60Hz 에서 6틱)
+    double ziplineSuperJumpSpeed = 450.0; // 위쪽 속도 (보통 집 점프 250)
+    double ziplineSuperJumpPush = 150.0;  // 시선 방향(수평)으로 더하는 속도
 
     // 슬라이드
     double slideStartSpeed = 250.0;   // 이 속도 이상에서 웅크리면 슬라이드

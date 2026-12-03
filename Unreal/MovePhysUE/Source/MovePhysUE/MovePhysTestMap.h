@@ -30,7 +30,7 @@ public:
 	/// 맵 블록을 배치한다 (게임 모드가 플레이 시작 전에 호출)
 	void Build();
 
-	/// 숫자 키 1, 2, 3 ... 에 대응하는 시작 위치 (1~8 = 가이드맵)
+	/// 숫자 키 1, 2, 3 ... 에 대응하는 시작 위치 (가이드맵이 먼저, 1~9·0 = 가이드맵 1~10)
 	static TArray<FMovePhysSpawnPoint> GetSpawnPoints();
 
 	/// 공유 맵 정의 (Engine/game/map.cpp). 가이드맵 영역·목표 무빙 조회용

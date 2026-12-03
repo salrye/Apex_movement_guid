@@ -21,7 +21,7 @@ struct Input {
 };
 
 /// 이번 틱에 집라인에서 일어난 일 (HUD·판정용)
-enum class ZipEvent { None, Attach, Jump, Drop, End, TopExit, Blocked };
+enum class ZipEvent { None, Attach, Jump, SuperJump, Drop, End, TopExit, Blocked };
 
 struct Player {
     Vec3 pos;  // 발 중앙
@@ -52,7 +52,10 @@ struct Player {
     double zipT = 0.0;             // 줄 위 위치 0(a) ~ 1(b)
     double zipDir = 1.0;           // +1 = a→b 방향, -1 = b→a
     double zipSpeed = 0.0;         // 줄을 따라가는 속력
-    double zipCooldown = 0.0;      // > 0 이면 다시 잡을 수 없다
+    double zipCooldown = 0.0;      // > 0 이면 방금 내린 줄(zipLastLine)은 다시 잡을 수 없다 (다른 줄은 바로 가능)
+    int zipLastLine = -1;
+    double zipRideTime = 0.0;      // 잡은 뒤 지난 시간(초). 내린 뒤에도 남아 있다 (판정: 잡기 → 점프 간격)
+    double zipEntrySpeed = 0.0;    // 잡을 때 줄 방향으로 들어온 속도 (판정: 줄로 뛰어들기)
     bool zipVertical = false;      // 타고 있는 줄이 수직 집라인인가
     ZipEvent zipEvent = ZipEvent::None;
     bool crouchHeld = false;       // 웅크리기 키를 누르고 있었는지 (줄에서 "누른 순간" 내리기용)
