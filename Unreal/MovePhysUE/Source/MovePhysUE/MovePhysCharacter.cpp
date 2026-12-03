@@ -1,0 +1,392 @@
+#include "MovePhysCharacter.h"
+
+#include "Camera/CameraComponent.h"
+#include "DrawDebugHelpers.h"
+#include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
+#include "MovePhysMovementComponent.h"
+#include "MovePhysTestMap.h"
+#include "map.hpp"
+#include "MovePhysUnits.h"
+#include "Misc/ConfigCacheIni.h"
+
+namespace
+{
+	constexpr double TickRates[] = {60.0, 120.0, 144.0, 200.0, 240.0};
+	constexpr int32 TickRateCount = UE_ARRAY_COUNT(TickRates);
+	// 설정 저장 위치: Saved/Config/Windows/GameUserSettings.ini 의 이 섹션
+	const TCHAR* SettingsSection = TEXT("MovePhys");
+	// 메뉴에서 좌/우를 누르고 있을 때: 0.35초 뒤부터 0.05초마다 반복
+	constexpr float RepeatDelay = 0.35f;
+	constexpr float RepeatInterval = 0.05f;
+	constexpr double MaxPitch = 89.0;
+	// 3인칭 카메라: 눈 위치에서 뒤로 160u, 위로 30u
+	constexpr double ThirdPersonBackU = 160.0;
+	constexpr double ThirdPersonUpU = 30.0;
+}
+
+AMovePhysCharacter::AMovePhysCharacter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickGroup = TG_PrePhysics;
+	AutoPossessPlayer = EAutoReceiveInput::Player0;
+
+	// 루트 = 발 위치. 회전하지 않는다 (충돌 박스는 항상 축 정렬)
+	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	RootComponent = Root;
+
+	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
+	Camera->SetupAttachment(Root);
+	Camera->SetFieldOfView(100.0f);
+	Camera->bUsePawnControlRotation = false;
+
+	Movement = CreateDefaultSubobject<UMovePhysMovementComponent>(TEXT("MovePhys"));
+}
+
+void AMovePhysCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	// 입력보다 이동 컴포넌트가 늦게 틱하도록: 캐릭터(입력) → 컴포넌트(물리)
+	Movement->AddTickPrerequisiteActor(this);
+	// 물리 한 틱마다 무빙 판정 (슬라이드 점프, 버니합 ...)
+	Movement->OnPhysicsTick = [this](const movephys::Player& P, const movephys::Input& In, double SimTime)
+	{
+		Tracker.onTick(P, In, SimTime, Movement->GetConfig());
+	};
+	Movement->SetZiplines(AMovePhysTestMap::Shared().ziplines);
+	LoadSettings();
+	RespawnAt(0);
+
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		PC->SetInputMode(FInputModeGameOnly());
+		PC->SetShowMouseCursor(false);
+	}
+}
+
+void AMovePhysCharacter::RespawnAt(int32 Index)
+{
+	const TArray<FMovePhysSpawnPoint> Spawns = AMovePhysTestMap::GetSpawnPoints();
+	if (!Spawns.IsValidIndex(Index))
+	{
+		return;
+	}
+	SpawnIndex = Index;
+	ViewYaw = Spawns[Index].YawDeg;
+	ViewPitch = 0.0;
+	Movement->Respawn(Spawns[Index].Feet);
+	Tracker.reset();
+	InputLog.clear();
+}
+
+void AMovePhysCharacter::LogPressedKeys(APlayerController* PC)
+{
+	struct FLogged
+	{
+		FKey Key;
+		const char* Name;
+	};
+	static const FLogged Keys[] = {
+		{EKeys::W, "W"}, {EKeys::A, "A"}, {EKeys::S, "S"}, {EKeys::D, "D"},
+		{EKeys::LeftShift, "Shift"}, {EKeys::LeftControl, "Ctrl"}, {EKeys::SpaceBar, "Space"}, {EKeys::E, "E"},
+		{EKeys::MouseScrollUp, "Wheel up"}, {EKeys::MouseScrollDown, "Wheel dn"},
+	};
+	for (const FLogged& K : Keys)
+	{
+		if (PC->WasInputKeyJustPressed(K.Key))
+		{
+			InputLog.push(K.Name, RealTime);
+		}
+	}
+}
+
+FString AMovePhysCharacter::GetAreaName() const
+{
+	const TArray<FMovePhysSpawnPoint> Spawns = AMovePhysTestMap::GetSpawnPoints();
+	return Spawns.IsValidIndex(SpawnIndex) ? Spawns[SpawnIndex].Name : FString();
+}
+
+// ---------------------------------------------------------------------------
+// 설정 (감도, 물리 틱 속도)
+// ---------------------------------------------------------------------------
+
+void AMovePhysCharacter::LoadSettings()
+{
+	if (!GConfig)
+	{
+		return;
+	}
+	float Saved = Sensitivity;
+	if (GConfig->GetFloat(SettingsSection, TEXT("Sensitivity"), Saved, GGameUserSettingsIni))
+	{
+		Sensitivity = FMath::Clamp(Saved, MinSensitivity, MaxSensitivity);
+	}
+	int32 SavedRate = TickRateIndex;
+	if (GConfig->GetInt(SettingsSection, TEXT("TickRateIndex"), SavedRate, GGameUserSettingsIni))
+	{
+		TickRateIndex = FMath::Clamp(SavedRate, 0, TickRateCount - 1);
+	}
+	Movement->SetTickRate(TickRates[TickRateIndex]);
+}
+
+void AMovePhysCharacter::SaveSettings() const
+{
+	if (!GConfig)
+	{
+		return;
+	}
+	GConfig->SetFloat(SettingsSection, TEXT("Sensitivity"), Sensitivity, GGameUserSettingsIni);
+	GConfig->SetInt(SettingsSection, TEXT("TickRateIndex"), TickRateIndex, GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
+}
+
+void AMovePhysCharacter::ChangeSensitivity(float Delta)
+{
+	const float Next = FMath::Clamp(FMath::RoundToFloat((Sensitivity + Delta) * 100.0f) / 100.0f, MinSensitivity, MaxSensitivity);
+	if (Next != Sensitivity)
+	{
+		Sensitivity = Next;
+		SaveSettings();
+	}
+}
+
+void AMovePhysCharacter::ChangeTickRate(int32 Delta)
+{
+	const int32 Next = FMath::Clamp(TickRateIndex + Delta, 0, TickRateCount - 1);
+	if (Next != TickRateIndex)
+	{
+		TickRateIndex = Next;
+		Movement->SetTickRate(TickRates[TickRateIndex]);
+		SaveSettings();
+	}
+}
+
+// ---------------------------------------------------------------------------
+// F8 메뉴: 열려 있는 동안 물리는 멈추고, 키는 메뉴 조작에만 쓴다
+// ---------------------------------------------------------------------------
+
+void AMovePhysCharacter::SetMenuOpen(bool bOpen)
+{
+	if (bOpen == bMenuOpen)
+	{
+		return;
+	}
+	bMenuOpen = bOpen;
+	if (bOpen)
+	{
+		bPausedBeforeMenu = Movement->bPaused;
+		Movement->bPaused = true;
+		MenuSelection = MenuSensitivity;
+	}
+	else
+	{
+		Movement->bPaused = bPausedBeforeMenu;
+	}
+	MenuRepeatTimer = 0.0f;
+}
+
+void AMovePhysCharacter::HandleMenuKeys(APlayerController* PC, float DeltaSeconds)
+{
+	auto Pressed = [PC](FKey A, FKey B) { return PC->WasInputKeyJustPressed(A) || PC->WasInputKeyJustPressed(B); };
+	auto Down = [PC](FKey A, FKey B) { return PC->IsInputKeyDown(A) || PC->IsInputKeyDown(B); };
+
+	if (Pressed(EKeys::Up, EKeys::W))
+	{
+		MenuSelection = (MenuSelection + MenuItemCount - 1) % MenuItemCount;
+	}
+	if (Pressed(EKeys::Down, EKeys::S))
+	{
+		MenuSelection = (MenuSelection + 1) % MenuItemCount;
+	}
+	if (MenuSelection == MenuResume && (PC->WasInputKeyJustPressed(EKeys::Enter) || PC->WasInputKeyJustPressed(EKeys::SpaceBar)))
+	{
+		SetMenuOpen(false);
+		return;
+	}
+
+	// 좌/우: 누른 순간 한 번, 계속 누르고 있으면 반복
+	int32 Dir = 0;
+	const bool bLeft = Down(EKeys::Left, EKeys::A);
+	const bool bRight = Down(EKeys::Right, EKeys::D);
+	if (Pressed(EKeys::Left, EKeys::A) || Pressed(EKeys::Right, EKeys::D))
+	{
+		Dir = bRight ? 1 : -1;
+		MenuRepeatTimer = RepeatDelay;
+	}
+	else if (bLeft != bRight)
+	{
+		MenuRepeatTimer -= DeltaSeconds;
+		if (MenuRepeatTimer <= 0.0f)
+		{
+			Dir = bRight ? 1 : -1;
+			MenuRepeatTimer = RepeatInterval;
+		}
+	}
+	// 마우스 휠도 값 조절에 쓴다
+	if (PC->WasInputKeyJustPressed(EKeys::MouseScrollUp)) Dir = 1;
+	if (PC->WasInputKeyJustPressed(EKeys::MouseScrollDown)) Dir = -1;
+	if (Dir == 0)
+	{
+		return;
+	}
+
+	if (MenuSelection == MenuSensitivity)
+	{
+		const bool bCoarse = Down(EKeys::LeftShift, EKeys::RightShift);  // Shift = 1.0씩
+		ChangeSensitivity(Dir * (bCoarse ? 1.0f : 0.1f));
+	}
+	else if (MenuSelection == MenuTickRate)
+	{
+		ChangeTickRate(Dir);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 게임 입력
+// ---------------------------------------------------------------------------
+
+void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
+{
+	if (PC->WasInputKeyJustPressed(EKeys::F8))
+	{
+		SetMenuOpen(!bMenuOpen);
+	}
+	if (bMenuOpen)
+	{
+		HandleMenuKeys(PC, DeltaSeconds);
+		Movement->SetFrameInput(0.0f, 0.0f, false, false, ViewYaw);  // 메뉴 중에는 이동 입력 없음
+		return;
+	}
+
+	// 시선: 1카운트 = 0.022도 x 감도 (DefaultInput.ini 에서 마우스 축 배율·스무딩·FOV 보정을 꺼 두었으므로 델타 = 카운트)
+	double Dx = 0.0;
+	double Dy = 0.0;
+	PC->GetInputMouseDelta(Dx, Dy);
+	MouseTurn += (Dx - MouseTurn) * FMath::Min(1.0, 12.0 * DeltaSeconds);
+	LogPressedKeys(PC);
+	if (PC->WasInputKeyJustPressed(EKeys::MouseScrollUp)) WheelUpFlash = 0.15;
+	if (PC->WasInputKeyJustPressed(EKeys::MouseScrollDown)) WheelDownFlash = 0.15;
+	const double DegPerInput = DegPerCount * Sensitivity;
+	ViewYaw = FMath::UnwindDegrees(ViewYaw + Dx * DegPerInput);
+	ViewPitch = FMath::Clamp(ViewPitch + Dy * DegPerInput, -MaxPitch, MaxPitch);
+
+	// 누른 순간 입력
+	if (PC->WasInputKeyJustPressed(EKeys::SpaceBar) || PC->WasInputKeyJustPressed(EKeys::MouseScrollDown))
+	{
+		Movement->PressJump();
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::MouseScrollUp))
+	{
+		Movement->PulseForward();  // 휠 업 = 전진 한 틱 (탭 스트레이프용)
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::LeftShift))
+	{
+		Movement->PressSprintToggle();
+	}
+
+	// 샌드박스 기능
+	if (PC->WasInputKeyJustPressed(EKeys::R))
+	{
+		RespawnAt(SpawnIndex);
+	}
+	// 구역 선택: 1~9·0 = 가이드맵 1~10, 가이드맵 11·테스트 구역은 [ / ] = 이전 / 다음 구역 (전체 순환)
+	const FKey AreaKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
+	                         EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero};
+	for (int32 i = 0; i < UE_ARRAY_COUNT(AreaKeys); ++i)
+	{
+		if (PC->WasInputKeyJustPressed(AreaKeys[i]))
+		{
+			RespawnAt(i);
+		}
+	}
+	const int32 AreaCount = AMovePhysTestMap::GetSpawnPoints().Num();
+	if (PC->WasInputKeyJustPressed(EKeys::RightBracket))
+	{
+		RespawnAt((SpawnIndex + 1) % AreaCount);
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::LeftBracket))
+	{
+		RespawnAt((SpawnIndex + AreaCount - 1) % AreaCount);
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::V))
+	{
+		bThirdPerson = !bThirdPerson;
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::T))
+	{
+		Movement->TimeScale = Movement->TimeScale == 1.0f ? 0.25f : 1.0f;
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::P))
+	{
+		Movement->bPaused = !Movement->bPaused;
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::F2))
+	{
+		// 끝(240Hz)에서 누르면 처음(60Hz)으로
+		ChangeTickRate(TickRateIndex + 1 < TickRateCount ? 1 : -TickRateIndex);
+	}
+
+	// 계속 누르는 입력
+	const float Forward = (PC->IsInputKeyDown(EKeys::W) ? 1.0f : 0.0f) - (PC->IsInputKeyDown(EKeys::S) ? 1.0f : 0.0f);
+	const float Right = (PC->IsInputKeyDown(EKeys::D) ? 1.0f : 0.0f) - (PC->IsInputKeyDown(EKeys::A) ? 1.0f : 0.0f);
+	Movement->SetFrameInput(Forward, Right, PC->IsInputKeyDown(EKeys::SpaceBar), PC->IsInputKeyDown(EKeys::LeftControl),
+	                        ViewYaw, PC->IsInputKeyDown(EKeys::E));
+}
+
+void AMovePhysCharacter::UpdateCamera()
+{
+	const FRotator ViewRot(ViewPitch, ViewYaw, 0.0);
+	const FVector Eye(0.0, 0.0, Movement->GetEyeHeightCm());
+	if (bThirdPerson)
+	{
+		const FVector Offset = -ViewRot.Vector() * ThirdPersonBackU * MovePhysUnits::UnitToCm +
+		                       FVector(0.0, 0.0, ThirdPersonUpU * MovePhysUnits::UnitToCm);
+		Camera->SetRelativeLocation(Eye + Offset);
+	}
+	else
+	{
+		Camera->SetRelativeLocation(Eye);
+	}
+	Camera->SetWorldRotation(ViewRot);
+	if (AController* C = GetController())
+	{
+		C->SetControlRotation(ViewRot);
+	}
+}
+
+void AMovePhysCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	RealTime += DeltaSeconds;
+	WheelUpFlash = FMath::Max(0.0, WheelUpFlash - DeltaSeconds);
+	WheelDownFlash = FMath::Max(0.0, WheelDownFlash - DeltaSeconds);
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		HandleKeys(PC, DeltaSeconds);
+	}
+	UpdateCamera();
+
+	// 지금 어느 가이드맵에 있는가 (위치 기준)
+	if (const movephys::Player* P = Movement->GetPlayer())
+	{
+		CurrentGuide = AMovePhysTestMap::Shared().guideAt(P->pos);
+	}
+
+	// 3인칭: 충돌 박스와 속도 방향 표시
+	if (bThirdPerson)
+	{
+		if (const movephys::Player* P = Movement->GetPlayer())
+		{
+			const movephys::MovementConfig& Cfg = Movement->GetConfig();
+			const double H = P->height(Cfg) * MovePhysUnits::UnitToCm;
+			const double Hw = Cfg.hullHalfWidth * MovePhysUnits::UnitToCm;
+			const FVector Center = GetActorLocation() + FVector(0.0, 0.0, H * 0.5);
+			const FColor Color = P->onZipline() ? FColor::Blue
+			                     : P->sliding   ? FColor::Orange
+			                                    : (P->onGround ? FColor::White : FColor::Cyan);
+			DrawDebugBox(GetWorld(), Center, FVector(Hw, Hw, H * 0.5), Color, false, -1.0f, 0, 1.5f);
+			DrawDebugLine(GetWorld(), Center, Center + MovePhysUnits::ToUnreal(P->vel) * 0.25, FColor::Red, false, -1.0f, 0, 2.0f);
+		}
+	}
+}

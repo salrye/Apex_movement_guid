@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "map.hpp"
+#include "moves.hpp"
 #include "movephys/movement.hpp"
 #include "movephys/simulation.hpp"
 
@@ -564,6 +566,491 @@ TEST("벽점프: 바닥(완만한 면)은 벽으로 치지 않는다") {
     p.vel = {0, 0, -300};
     run(p, {floorBox()}, DT);
     CHECK(p.wallContactTimer == 0.0, "바닥을 벽으로 기록함");
+}
+
+// ---------------------------------------------------------------------------
+// 기술 성공 판정 (game::MoveTracker)
+// ---------------------------------------------------------------------------
+
+/// run() 과 같지만 매 틱 MoveTracker 에 결과를 넣는다
+game::MoveTracker runTracked(Player& p, const std::vector<AABB>& solids, double seconds,
+                             const std::function<Input(const Player&, int)>& inputFn) {
+    game::MoveTracker t;
+    const BoxWorld world(solids);
+    t.onTick(p, Input{}, 0.0, CFG);  // 시작 상태
+    const int n = static_cast<int>(std::lround(seconds / DT));
+    for (int i = 0; i < n; ++i) {
+        const Input in = inputFn(p, i);
+        tickPlayer(p, in, world, CFG, DT);
+        t.onTick(p, in, DT * (i + 1), CFG);
+    }
+    return t;
+}
+
+Player sprinting(double speed = CFG.sprintSpeed) {
+    Player p = grounded({}, {speed, 0, 0});
+    p.sprinting = true;
+    return p;
+}
+
+TEST("판정: 달리다 웅크리면 SLIDE 1회 (점프 슬라이드 아님)") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 0.5, [](const Player&, int) { return Input{.forward = 1, .crouch = true}; });
+    CHECK(t.count(game::Move::Slide) == 1 && t.count(game::Move::JumpSlide) == 0, "slide=%d jumpSlide=%d",
+          t.count(game::Move::Slide), t.count(game::Move::JumpSlide));
+}
+
+TEST("판정: 슬라이드 중 점프하면 SLIDE JUMP") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 0.3, [](const Player&, int i) {
+        return Input{.forward = 1, .jump = i == 10, .crouch = true};
+    });
+    CHECK(t.count(game::Move::SlideJump) == 1, "slideJump=%d", t.count(game::Move::SlideJump));
+    CHECK(t.count(game::Move::BunnyHop) == 0, "bhop=%d", t.count(game::Move::BunnyHop));
+}
+
+TEST("판정: 점프 후 공중에서 웅크린 채 착지하면 JUMP SLIDE") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 1.2, [](const Player&, int i) {
+        return Input{.forward = 1, .jump = i == 0, .crouch = i >= 10};
+    });
+    CHECK(t.count(game::Move::JumpSlide) == 1 && t.count(game::Move::Slide) == 0, "jumpSlide=%d slide=%d",
+          t.count(game::Move::JumpSlide), t.count(game::Move::Slide));
+}
+
+TEST("판정: 착지 순간마다 점프하면 BHOP 이 연속으로 쌓인다") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 3.0, [](const Player&, int i) { return Input{.jump = i % 2 == 0}; });
+    CHECK(t.count(game::Move::BunnyHop) >= 2, "bhop=%d", t.count(game::Move::BunnyHop));
+    CHECK(t.bhopChain() >= 2, "chain=%d", t.bhopChain());
+}
+
+TEST("판정: 땅에서 잠깐 멈췄다 점프하면 BHOP 이 아니다") {
+    Player p = grounded();
+    const auto t = runTracked(p, {floorBox()}, 3.0, [](const Player&, int i) { return Input{.jump = i % 60 == 0}; });
+    CHECK(t.count(game::Move::BunnyHop) == 0, "bhop=%d", t.count(game::Move::BunnyHop));
+}
+
+TEST("판정: 공중에서 A/D + 시선 회전으로 빨라지면 AIR STRAFE") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 1.0, [](const Player& pl, int i) {
+        // 시선을 속도 방향에 맞춰 돌리면 D(오른쪽)가 항상 진행 방향에 수직 → 매 틱 가속
+        return Input{.right = i == 0 ? 0.0 : 1.0, .jump = i == 0, .yaw = std::atan2(pl.vel.y, pl.vel.x)};
+    });
+    CHECK(t.count(game::Move::AirStrafe) == 1, "airStrafe=%d", t.count(game::Move::AirStrafe));
+}
+
+TEST("판정: 그냥 점프만 하면 AIR STRAFE 가 아니다") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 1.0, [](const Player&, int i) { return Input{.forward = 1, .jump = i == 0}; });
+    CHECK(t.count(game::Move::AirStrafe) == 0, "airStrafe=%d", t.count(game::Move::AirStrafe));
+}
+
+TEST("판정: 벽점프하면 WALL BOUNCE") {
+    Player p = grounded({}, {CFG.walkSpeed, 0, 0});
+    bool done = false;
+    const auto t = runTracked(p, {floorBox(), bigWall()}, 0.8, [&](const Player& pl, int i) {
+        const bool atWall = !pl.onGround && pl.wallContactTimer > 0.0 && !done;
+        if (pl.wallJumped) done = true;
+        return Input{.forward = done ? 0.0 : 1.0, .jump = i == 0 || atWall};
+    });
+    CHECK(t.count(game::Move::WallBounce) == 1, "wallBounce=%d", t.count(game::Move::WallBounce));
+    CHECK(!t.events().empty() && t.events().back().move == game::Move::WallBounce, "events=%zu", t.events().size());
+}
+
+TEST("커맨드 목록: 8개 기술, 미구현 2개(탭 스트레이프·슈퍼글라이드) 표시") {
+    const auto& g = game::moveGuides();
+    int notInEngine = 0;
+    for (std::size_t i = 0; i < g.size(); ++i) {
+        CHECK(game::index(g[i].id) == i, "%s 순서가 enum 과 다름", g[i].name);
+        CHECK(!g[i].steps.empty() && g[i].steps[0][0] != '\0', "%s 입력 순서 없음", g[i].name);
+        if (!g[i].inEngine) ++notInEngine;
+    }
+    CHECK(notInEngine == 2 && !g[game::index(game::Move::TapStrafe)].inEngine &&
+              !g[game::index(game::Move::Superglide)].inEngine, "notInEngine=%d", notInEngine);
+}
+
+// ---------------------------------------------------------------------------
+// 가이드맵 (game/map.cpp): 각 레인을 목표 무빙으로 실제로 통과할 수 있는가
+// ---------------------------------------------------------------------------
+
+const game::TestMap& guideMap() {
+    static const game::TestMap m = game::buildTestMap();
+    return m;
+}
+
+/// 가이드맵 i 의 출발점에서 inputFn 대로 seconds 동안 달린다. lx = 레인 출발점 기준 x
+struct LaneRun {
+    Player p;
+    game::MoveTracker t;
+};
+LaneRun runLane(int guide, double seconds, const std::function<Input(const Player&, double lx, int tick)>& inputFn) {
+    const game::TestMap& m = guideMap();
+    const BoxWorld world(m.solids(), m.ziplines);
+    LaneRun r;
+    r.p.pos = m.spawns[static_cast<std::size_t>(guide)].pos;
+    r.p.onGround = true;
+    const double x0 = r.p.pos.x + 60;  // 레인 출발점 (lx = 0)
+    r.t.onTick(r.p, Input{}, 0.0, CFG);
+    const int n = static_cast<int>(std::lround(seconds / DT));
+    for (int i = 0; i < n; ++i) {
+        const Input in = inputFn(r.p, r.p.pos.x - x0, i);
+        tickPlayer(r.p, in, world, CFG, DT);
+        r.t.onTick(r.p, in, DT * (i + 1), CFG);
+    }
+    return r;
+}
+double laneX(const LaneRun& r, int guide) { return r.p.pos.x - (guideMap().spawns[static_cast<std::size_t>(guide)].pos.x + 60); }
+
+TEST("가이드맵: 11개 (슬라이드 ~ 수직 집라인, 줄로 뛰어들기, 슈퍼 점프, 집 크라우치)") {
+    const game::TestMap& m = guideMap();
+    const game::Move order[] = {game::Move::Slide,       game::Move::SlideJump, game::Move::JumpSlide,
+                                game::Move::AirStrafe,   game::Move::BunnyHop,  game::Move::WallBounce,
+                                game::Move::ZipJump,     game::Move::VerticalZip, game::Move::ZipEntry,
+                                game::Move::ZipSuperJump, game::Move::ZipCrouch};
+    CHECK(m.guides.size() == 11, "guides=%zu", m.guides.size());
+    const BoxWorld world(m.solids());
+    for (std::size_t i = 0; i < 11; ++i) {
+        CHECK(m.guides[i].target == order[i], "guide %zu target", i);
+        const game::SpawnPoint& s = m.spawns[i];
+        CHECK(s.guide == static_cast<int>(i), "spawn %zu guide=%d", i, s.guide);
+        CHECK(m.guideAt(s.pos) == static_cast<int>(i), "spawn %zu guideAt=%d", i, m.guideAt(s.pos));
+        CHECK(world.isFree(s.pos, Hull{CFG.hullHalfWidth, CFG.standHeight}), "spawn %zu 이 벽 속", i);
+    }
+    CHECK(m.guideAt({0, 0, 0}) == -1, "테스트 구역이 가이드맵으로 판정됨");
+}
+
+TEST("가이드맵 슬라이드: 달리다 주황 띠에서 웅크리면 터널을 미끄러져 통과") {
+    const LaneRun r = runLane(0, 7.0, [](const Player&, double lx, int i) {
+        return Input{.forward = 1, .crouch = lx >= 700, .sprintToggle = i == 0};
+    });
+    CHECK(r.t.count(game::Move::Slide) == 1, "slide=%d", r.t.count(game::Move::Slide));
+    CHECK(laneX(r, 0) > 1320, "터널 통과 못 함 lx=%.0f", laneX(r, 0));
+}
+
+TEST("가이드맵 슬라이드: 서서는 터널에 못 들어간다") {
+    const LaneRun r = runLane(0, 6.0, [](const Player&, double, int i) { return Input{.forward = 1, .sprintToggle = i == 0}; });
+    CHECK(laneX(r, 0) < 1000, "서서 터널 통과 lx=%.0f", laneX(r, 0));
+}
+
+TEST("가이드맵 슬라이드 점프: 슬라이드 점프는 금색에, 그냥 달리기 점프는 용암에 착지") {
+    double landSlideJump = 0, landRunJump = 0;
+    {
+        bool air = false;
+        const LaneRun r = runLane(1, 5.0, [&](const Player& pl, double lx, int i) {
+            if (air && pl.onGround && landSlideJump == 0) landSlideJump = lx;
+            air = !pl.onGround;
+            return Input{.forward = 1, .jump = lx >= 810, .crouch = lx >= 700, .sprintToggle = i == 0};
+        });
+        CHECK(r.t.count(game::Move::SlideJump) >= 1, "slideJump=%d", r.t.count(game::Move::SlideJump));
+    }
+    {
+        bool air = false;
+        runLane(1, 5.0, [&](const Player& pl, double lx, int i) {
+            if (air && pl.onGround && landRunJump == 0) landRunJump = lx;
+            air = !pl.onGround;
+            return Input{.forward = 1, .jump = lx >= 810, .sprintToggle = i == 0};
+        });
+    }
+    CHECK(landSlideJump >= 1080, "슬라이드 점프 착지 lx=%.0f (금색 1080~)", landSlideJump);
+    CHECK(landRunJump > 990 && landRunJump < 1080, "달리기 점프 착지 lx=%.0f (용암 990~1080)", landRunJump);
+}
+
+TEST("가이드맵 점프 슬라이드: 점프 후 공중에서 웅크리면 착지 슬라이드로 터널 통과") {
+    const LaneRun r = runLane(2, 7.0, [](const Player& pl, double lx, int i) {
+        return Input{.forward = 1, .jump = lx >= 720 && lx < 800, .crouch = lx >= 800 && !pl.onGround ? true : lx >= 900,
+                     .sprintToggle = i == 0};
+    });
+    CHECK(r.t.count(game::Move::JumpSlide) == 1, "jumpSlide=%d slide=%d", r.t.count(game::Move::JumpSlide),
+          r.t.count(game::Move::Slide));
+    CHECK(laneX(r, 2) > 1600, "터널 통과 못 함 lx=%.0f", laneX(r, 2));
+}
+
+TEST("가이드맵 에어 스트레이프: 정면은 막혀 있고 왼쪽 틈으로는 지나갈 수 있다") {
+    const game::TestMap& m = guideMap();
+    const BoxWorld world(m.solids());
+    const Hull hull{CFG.hullHalfWidth, CFG.standHeight};
+    const double x0 = m.spawns[3].pos.x + 60;
+    const double yLo = m.guides[3].region.min.y;
+    CHECK(!world.isFree({x0 + 770, yLo + 300, 0}, hull), "레인 가운데가 막혀 있지 않음");
+    CHECK(world.isFree({x0 + 770, yLo + 490, 0}, hull), "왼쪽 틈으로 지나갈 수 없음");
+    // 직진하면 벽에 막힌다
+    const LaneRun r = runLane(3, 4.0, [](const Player&, double lx, int i) {
+        return Input{.forward = 1, .jump = lx >= 520, .sprintToggle = i == 0};
+    });
+    CHECK(laneX(r, 3) < 760, "직진으로 벽을 통과함 lx=%.0f", laneX(r, 3));
+}
+
+TEST("가이드맵 월 바운스: 벽에 닿아 점프하면 뒤로 튕겨 나온다") {
+    bool bounced = false;
+    const LaneRun r = runLane(5, 5.0, [&](const Player& pl, double lx, int i) {
+        const bool atWall = !pl.onGround && pl.wallContactTimer > 0.0 && !bounced;
+        if (pl.wallJumped) bounced = true;
+        return Input{.forward = bounced ? 0.0 : 1.0, .jump = (lx >= 810 && lx < 880) || atWall,
+                     .crouch = !bounced && lx >= 600 && lx < 880, .sprintToggle = i == 0};
+    });
+    CHECK(r.t.count(game::Move::WallBounce) == 1, "wallBounce=%d", r.t.count(game::Move::WallBounce));
+    CHECK(laneX(r, 5) < 1000 - CFG.hullHalfWidth - 40, "튕겨 나오지 않음 lx=%.0f", laneX(r, 5));
+}
+
+// ---------------------------------------------------------------------------
+// 집라인
+// ---------------------------------------------------------------------------
+
+Player standing() { return grounded({}, {}); }
+
+/// 바닥 위 높이 h 에 x 방향으로 걸린 줄 하나
+struct RopeWorld {
+    BoxWorld world;
+    explicit RopeWorld(double h, double x0 = 0, double x1 = 2000)
+        : world({floorBox()}, {Zipline{{x0, 0, h}, {x1, 0, h}}}) {}
+};
+
+TEST("집라인: 서서는 못 잡고, 점프해서 E 를 누르면 잡는다") {
+    const RopeWorld rw(200);
+    Player p = standing();
+    p.pos = {100, 0, 0};
+    CHECK(findGrabbableZipline(p, rw.world, CFG) == -1, "서서 잡힘");
+    for (int i = 0; i < 30 && !p.onZipline(); ++i) tickPlayer(p, Input{.jump = i == 0, .use = true}, rw.world, CFG, DT);
+    CHECK(p.onZipline(), "점프해도 못 잡음 z=%.1f", p.pos.z);
+    CHECK(std::abs(p.pos.z - (200 - CFG.ziplineHangHeight)) < 1e-6, "매달린 높이 z=%.1f", p.pos.z);
+}
+
+TEST("집라인: 바라보는 방향으로 타고 ziplineSpeed 까지 가속, 중력 없음") {
+    const RopeWorld rw(150);
+    Player p = standing();
+    p.pos = {1000, 0, 0};
+    p.yaw = std::numbers::pi;  // -x 를 본다
+    tickPlayer(p, Input{.use = true, .yaw = std::numbers::pi}, rw.world, CFG, DT);
+    CHECK(p.onZipline(), "못 잡음");
+    for (int i = 0; i < 60; ++i) tickPlayer(p, Input{.yaw = std::numbers::pi}, rw.world, CFG, DT);
+    CHECK(p.vel.x < 0 && std::abs(p.speed2D() - CFG.ziplineSpeed) < 1e-6, "vx=%.1f", p.vel.x);
+    CHECK(std::abs(p.pos.z - (150 - CFG.ziplineHangHeight)) < 1e-6, "높이가 변함 z=%.1f", p.pos.z);
+}
+
+TEST("집라인 점프: 줄 속도를 그대로 들고 위로 뛰어내린다, 바로 다시 잡히지 않음") {
+    const RopeWorld rw(150);
+    Player p = standing();
+    p.pos = {100, 0, 0};
+    tickPlayer(p, Input{.use = true}, rw.world, CFG, DT);
+    for (int i = 0; i < 60; ++i) tickPlayer(p, Input{.use = true}, rw.world, CFG, DT);
+    tickPlayer(p, Input{.jump = true, .use = true}, rw.world, CFG, DT);
+    CHECK(!p.onZipline() && p.zipEvent == ZipEvent::Jump, "점프로 안 내려짐");
+    CHECK(std::abs(p.vel.x - CFG.ziplineSpeed) < 1e-6 && std::abs(p.vel.z - CFG.ziplineJumpSpeed) < 1e-6, "v=(%.1f, %.1f)",
+          p.vel.x, p.vel.z);
+    tickPlayer(p, Input{.use = true}, rw.world, CFG, DT);
+    CHECK(!p.onZipline(), "점프 직후 다시 잡힘");
+}
+
+TEST("집라인: Ctrl 을 누른 순간 놓고 떨어진다, 줄 끝에서는 날아간다") {
+    const RopeWorld rw(150, 0, 300);
+    Player p = standing();
+    p.pos = {100, 0, 0};
+    tickPlayer(p, Input{.use = true}, rw.world, CFG, DT);
+    tickPlayer(p, Input{.crouch = true}, rw.world, CFG, DT);
+    CHECK(!p.onZipline() && p.zipEvent == ZipEvent::Drop, "Ctrl 로 안 내려짐");
+
+    Player q = standing();
+    q.pos = {100, 0, 0};
+    tickPlayer(q, Input{.use = true}, rw.world, CFG, DT);
+    bool ended = false;
+    for (int i = 0; i < 120 && !ended; ++i) {
+        tickPlayer(q, Input{}, rw.world, CFG, DT);
+        ended = q.zipEvent == ZipEvent::End;
+    }
+    CHECK(ended && !q.onZipline() && q.vel.x > 300, "줄 끝 처리 ended=%d vx=%.1f", ended, q.vel.x);
+}
+
+TEST("수직 집라인: 위로 올라가 꼭대기에서 앞으로 밀려 턱 위에 선다") {
+    // 높이 280 턱 (x 40~400), 그 앞 x=0 에 수직 줄
+    const BoxWorld world({floorBox(), AABB::fromSize(40, -200, 0, 360, 400, 280)}, {Zipline{{0, 0, 10}, {0, 0, 390}}});
+    Player p = standing();
+    p.pos = {0, 0, 0};
+    tickPlayer(p, Input{.use = true}, world, CFG, DT);
+    CHECK(p.onZipline() && p.zipVertical, "수직 줄 못 잡음");
+    bool top = false;
+    for (int i = 0; i < 240; ++i) {
+        tickPlayer(p, Input{}, world, CFG, DT);  // 손 놓고 있어도 꼭대기에서 앞으로 밀려 올라선다
+        top = top || p.zipEvent == ZipEvent::TopExit;
+    }
+    CHECK(top, "꼭대기 도착 못 함");
+    CHECK(p.onGround && std::abs(p.pos.z - 280) < 0.5 && p.pos.x > 40, "턱 위가 아님 pos=(%.1f, %.1f)", p.pos.x, p.pos.z);
+}
+
+TEST("집라인: 판정 - 집라인 점프 / 수직 집라인 이벤트") {
+    const RopeWorld rw(150);
+    game::MoveTracker t;
+    Player p = standing();
+    p.pos = {100, 0, 0};
+    t.onTick(p, Input{}, 0.0, CFG);
+    for (int i = 0; i < 40; ++i) {
+        const Input in{.jump = i == 30, .use = i == 0};
+        tickPlayer(p, in, rw.world, CFG, DT);
+        t.onTick(p, in, DT * (i + 1), CFG);
+    }
+    CHECK(t.count(game::Move::ZipJump) == 1, "zipJump=%d", t.count(game::Move::ZipJump));
+}
+
+TEST("가이드맵 집라인 점프: 줄 끝 빨간 띠에서 점프하면 금색, 그냥 끝까지 가면 용암") {
+    auto run = [](bool jumpOff) {
+        double land = 0;
+        bool air = false;
+        bool rode = false;
+        runLane(6, 8.0, [&](const Player& pl, double lx, int i) {
+            rode = rode || pl.onZipline();
+            if (rode && air && pl.onGround && land == 0) land = lx;
+            air = !pl.onGround && !pl.onZipline();
+            return Input{.forward = pl.onZipline() ? 0.0 : (rode ? 0.0 : 1.0),
+                         .jump = (lx >= 400 && lx < 480 && !rode) || (jumpOff && pl.onZipline() && lx >= 1790),
+                         .sprintToggle = i == 0,
+                         .use = !rode};
+        });
+        return land;
+    };
+    const double withJump = run(true);
+    const double noJump = run(false);
+    CHECK(withJump >= 2180 && withJump <= 2600, "집라인 점프 착지 lx=%.0f (금색 2180~2600)", withJump);
+    CHECK(noJump > 1900 && noJump < 2180, "끝까지 탄 착지 lx=%.0f (용암 1900~2180)", noJump);
+}
+
+TEST("가이드맵 수직 집라인: 줄을 잡고 올라가 턱 위 금색에 선다") {
+    const LaneRun r = runLane(7, 6.0, [](const Player& pl, double lx, int i) {
+        // 줄 아래(lx 545)까지 걸어가 E, 꼭대기에서 앞으로 밀려 턱 위에 서면 멈춘다
+        const bool onLedge = pl.onGround && pl.pos.z > 270;
+        const bool waitAtRope = pl.onGround && pl.pos.z < 1 && lx >= 545;
+        (void)i;
+        return Input{.forward = (onLedge || waitAtRope) ? 0.0 : 1.0, .use = lx >= 540 && !onLedge};
+    });
+    CHECK(r.t.count(game::Move::VerticalZip) == 1, "verticalZip=%d", r.t.count(game::Move::VerticalZip));
+    CHECK(r.p.onGround && std::abs(r.p.pos.z - 280) < 0.5 && laneX(r, 7) > 600, "턱 위가 아님 lx=%.0f z=%.0f", laneX(r, 7),
+          r.p.pos.z);
+}
+
+TEST("줄로 뛰어들기: 200 u/s 넘게 들어온 만큼 한 번 더 얹고, 천천히 줄어든다") {
+    const RopeWorld rw(150);
+    Player p = standing();
+    p.pos = {100, 0, 0};
+    p.vel = {420, 0, 0};
+    p.onGround = false;
+    tickPlayer(p, Input{.use = true}, rw.world, CFG, DT);
+    CHECK(p.onZipline() && std::abs(p.zipSpeed - (420 + 220)) < 1e-6, "zipSpeed=%.1f", p.zipSpeed);
+    for (int i = 0; i < 60; ++i) tickPlayer(p, Input{}, rw.world, CFG, DT);
+    CHECK(std::abs(p.zipSpeed - (640 - CFG.ziplineOverspeedDecay)) < 1.0, "1초 뒤 zipSpeed=%.1f", p.zipSpeed);
+}
+
+TEST("슈퍼 점프: 잡고 0.1초 안에 점프하면 높이·시선 방향으로, 늦으면 보통 점프") {
+    auto jumpAfter = [](int ticks) {
+        const RopeWorld rw(150);
+        Player p = standing();
+        p.pos = {100, 0, 0};
+        tickPlayer(p, Input{.use = true}, rw.world, CFG, DT);
+        for (int i = 0; i < ticks; ++i) tickPlayer(p, Input{}, rw.world, CFG, DT);
+        tickPlayer(p, Input{.jump = true}, rw.world, CFG, DT);
+        return p;
+    };
+    const Player fast = jumpAfter(3);
+    const Player late = jumpAfter(12);
+    CHECK(fast.zipEvent == ZipEvent::SuperJump && std::abs(fast.vel.z - CFG.ziplineSuperJumpSpeed) < 1e-6, "fast vz=%.1f",
+          fast.vel.z);
+    CHECK(late.zipEvent == ZipEvent::Jump && std::abs(late.vel.z - CFG.ziplineJumpSpeed) < 1e-6, "late vz=%.1f", late.vel.z);
+}
+
+TEST("집라인: 방금 내린 줄만 잠깐 못 잡고, 다른 줄은 바로 잡는다") {
+    const BoxWorld world({floorBox()}, {Zipline{{0, 0, 150}, {2000, 0, 150}}, Zipline{{0, 40, 150}, {2000, 40, 150}}});
+    Player p = standing();
+    p.pos = {100, 0, 0};
+    tickPlayer(p, Input{.use = true}, world, CFG, DT);
+    CHECK(p.zipline == 0, "첫 줄 zipline=%d", p.zipline);
+    tickPlayer(p, Input{.crouch = true}, world, CFG, DT);
+    tickPlayer(p, Input{.use = true}, world, CFG, DT);
+    CHECK(p.zipline == 1, "옆 줄을 바로 못 잡음 zipline=%d", p.zipline);
+}
+
+/// 가이드맵 레인에서 줄을 탄 뒤 처음 착지한 lx
+struct ZipRun {
+    double land = 0;
+    LaneRun r;
+};
+ZipRun runZipLane(int guide, double seconds,
+                  const std::function<Input(const Player&, double lx, int tick, bool rode)>& inputFn) {
+    ZipRun z;
+    bool air = false;
+    bool rode = false;
+    z.r = runLane(guide, seconds, [&](const Player& pl, double lx, int i) {
+        rode = rode || pl.onZipline();
+        if (rode && air && pl.onGround && z.land == 0) z.land = lx;
+        air = !pl.onGround && !pl.onZipline();
+        return inputFn(pl, lx, i, rode);
+    });
+    return z;
+}
+
+TEST("가이드맵 줄로 뛰어들기: 슬라이드 점프로 잡으면 금색, 그냥 점프로 잡으면 용암 (끝에서 점프해도)") {
+    auto run = [](bool slide, bool jumpAtEnd) {
+        return runZipLane(8, 8.0, [=](const Player& pl, double lx, int i, bool rode) {
+            return Input{.forward = rode ? 0.0 : 1.0,
+                         .jump = (!rode && lx >= 610 && lx < 690) || (jumpAtEnd && pl.onZipline() && lx >= 1250),
+                         .crouch = slide && !rode && lx >= 500,
+                         .sprintToggle = i == 0,
+                         .use = !rode};
+        });
+    };
+    const ZipRun entry = run(true, false);
+    const ZipRun plain = run(false, false);
+    const ZipRun plainJump = run(false, true);
+    CHECK(entry.r.t.count(game::Move::ZipEntry) == 1, "zipEntry=%d", entry.r.t.count(game::Move::ZipEntry));
+    CHECK(entry.land >= 1820, "뛰어들기 착지 lx=%.0f (금색 1820~)", entry.land);
+    CHECK(plain.land > 1300 && plain.land < 1820, "그냥 잡기 착지 lx=%.0f (용암)", plain.land);
+    CHECK(plainJump.land > 1300 && plainJump.land < 1820, "그냥 잡고 끝에서 점프 착지 lx=%.0f (용암)", plainJump.land);
+}
+
+TEST("가이드맵 슈퍼 점프: 잡자마자 뛰면 발판 위, 늦게 뛰면 발판에 막힌다") {
+    auto run = [](int delayTicks) {
+        int grabbedAt = -1;
+        return runZipLane(9, 6.0, [&](const Player& pl, double lx, int i, bool rode) {
+            if (pl.onZipline() && grabbedAt < 0) grabbedAt = i;
+            const bool jumpNow = grabbedAt >= 0 && i == grabbedAt + delayTicks;
+            return Input{.forward = rode ? 0.0 : 1.0, .jump = (!rode && lx >= 1160 && lx < 1230) || jumpNow,
+                         .sprintToggle = i == 0, .use = !rode};
+        }).r;
+    };
+    const LaneRun fast = run(2);
+    const LaneRun late = run(15);
+    CHECK(fast.t.count(game::Move::ZipSuperJump) == 1, "superjump=%d", fast.t.count(game::Move::ZipSuperJump));
+    CHECK(fast.p.onGround && std::abs(fast.p.pos.z - 200) < 0.5, "슈퍼 점프로 발판에 못 올라감 z=%.1f lx=%.0f", fast.p.pos.z,
+          laneX(fast, 9));
+    CHECK(late.p.pos.z < 1.0, "늦은 점프로 발판에 올라감 z=%.1f", late.p.pos.z);
+}
+
+TEST("가이드맵 집 크라우치: 칸 225u 앞에서 Ctrl 이면 금색 칸에 착지") {
+    const ZipRun z = runZipLane(10, 6.0, [](const Player& pl, double lx, int i, bool rode) {
+        return Input{.forward = rode ? 0.0 : 1.0, .jump = !rode && lx >= 410 && lx < 480,
+                     .crouch = pl.onZipline() && lx >= 1700 - 225 + 75, .sprintToggle = i == 0, .use = !rode};
+    });
+    CHECK(z.r.t.count(game::Move::ZipCrouch) == 1, "zipCrouch=%d", z.r.t.count(game::Move::ZipCrouch));
+    CHECK(z.land >= 1700 && z.land <= 1850, "착지 lx=%.0f (금색 1700~1850)", z.land);
+}
+
+TEST("판정: 가이드맵 목표와 같은 무빙이면 isTarget, 다르면 아님") {
+    game::MoveTracker t;
+    Player p = sprinting();
+    const BoxWorld world({floorBox()});
+    t.onTick(p, Input{}, 0.0, CFG);
+    for (int i = 0; i < 20; ++i) {
+        const Input in{.forward = 1, .jump = i == 10, .crouch = true};
+        tickPlayer(p, in, world, CFG, DT);
+        t.onTick(p, in, DT * (i + 1), CFG);
+    }
+    const double now = DT * 20;
+    const game::Move slideJump = game::Move::SlideJump;
+    const game::Move wall = game::Move::WallBounce;
+    const game::Judgement good = game::judgeLatest(t, &slideJump, now);
+    const game::Judgement bad = game::judgeLatest(t, &wall, now);
+    const game::Judgement free = game::judgeLatest(t, nullptr, now);
+    CHECK(good.active && good.isTarget && good.event->move == game::Move::SlideJump, "good");
+    CHECK(bad.active && !bad.isTarget, "bad");
+    CHECK(free.active && !free.onGuide, "free");
+    CHECK(!game::judgeLatest(t, &slideJump, now + game::kJudgementTime + 0.1).active, "시간이 지나도 표시됨");
 }
 
 }  // namespace

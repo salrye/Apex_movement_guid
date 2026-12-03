@@ -43,14 +43,16 @@ if(MOVEPHYS_BUILD_GAME)
   )
   FetchContent_MakeAvailable(raylib)
 
-  add_executable(movephys_game game/main.cpp game/map.cpp)
+  add_executable(movephys_game game/main.cpp game/map.cpp game/moves.cpp)
   target_link_libraries(movephys_game PRIVATE movephys raylib)
   movephys_warnings(movephys_game)
 endif()
 
 # 테스트
 enable_testing()
-add_executable(movephys_tests tests/tests.cpp)
+# 기술 성공 판정(game/moves.cpp)은 raylib 와 무관하므로 테스트에도 넣는다
+add_executable(movephys_tests tests/tests.cpp game/moves.cpp game/map.cpp)
+target_include_directories(movephys_tests PRIVATE game)
 target_link_libraries(movephys_tests PRIVATE movephys)
 movephys_warnings(movephys_tests)
 add_test(NAME movephys_tests COMMAND movephys_tests)

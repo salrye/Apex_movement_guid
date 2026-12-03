@@ -1,0 +1,18 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.8",
+	"Category": "",
+	"Description": "movephys 무브먼트 엔진을 Unreal 에서 1인칭으로 조작하는 샌드박스",
+	"Modules": [
+		{
+			"Name": "MovePhysUE",
+			"Type": "Runtime",
+			"LoadingPhase": "Default",
+			"AdditionalDependencies": [ "Engine" ]
+		}
+	],
+	"Plugins": [
+		{ "Name": "MovePhys", "Enabled": true },
+		{ "Name": "AndroidFileServer", "Enabled": false }
+	]
+}

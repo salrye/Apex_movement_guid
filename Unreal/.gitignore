@@ -1,0 +1,11 @@
+# Unreal 빌드·캐시 (자동 생성)
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+*.sln
+*.VC.db
+*.opensdf
+*.sdf
+*.suo
