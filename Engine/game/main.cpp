@@ -131,7 +131,7 @@ void drawHelp(int x, int y, const game::TestMap& map) {
         "P                   pause,  N = step 1 tick",
         "T                   slow motion x0.25",
         "V                   1st / 3rd person",
-        "Esc                 menu (tick rate / quit)",
+        "F8                  menu (sensitivity / tick rate)",
         "F1                  hide help",
         "F2                  move commands (Up/Down)",
         "F3                  key display on/off",
@@ -316,7 +316,7 @@ void drawMoveFeed(int x, int y, const game::MoveTracker& tracker, double now) {
 }
 
 // ---------------------------------------------------------------------------
-// Esc 메뉴: 계속하기 / 물리 틱 속도 / 종료
+// F8 메뉴: 계속하기 / 물리 틱 속도 / 마우스 감도 / 종료
 // ---------------------------------------------------------------------------
 
 constexpr std::array<double, 5> kTickRates{60.0, 120.0, 144.0, 200.0, 240.0};
@@ -488,7 +488,7 @@ void drawMenu(const PauseMenu& m, const MenuLayout& l) {
     DrawRectangleRec(l.panel, {24, 26, 34, 245});
     DrawRectangleLinesEx(l.panel, 2.0f, {90, 95, 110, 255});
 
-    const char* title = "MENU";
+    const char* title = "MENU  (F8)";
     DrawText(title, static_cast<int>(l.panel.x + (l.panel.width - f(MeasureText(title, 32))) * 0.5f),
              static_cast<int>(l.panel.y) + 22, 32, RAYWHITE);
 
@@ -528,7 +528,7 @@ void drawMenu(const PauseMenu& m, const MenuLayout& l) {
 int main() {
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     InitWindow(1280, 720, "MovePhys - movement sandbox");
-    SetExitKey(KEY_NULL);  // Esc 는 메뉴용. 종료는 메뉴의 Quit 또는 창 닫기
+    SetExitKey(KEY_NULL);  // Esc 로 창이 닫히지 않게 한다. 종료는 F8 메뉴의 Quit 또는 창 닫기
     DisableCursor();
     bool mouseCaptured = true;
 
@@ -599,7 +599,7 @@ int main() {
         const double frameTime = std::min(static_cast<double>(GetFrameTime()), 0.25);
 
         // ---- 메뉴 ----
-        if (IsKeyPressed(KEY_ESCAPE)) {
+        if (IsKeyPressed(KEY_F8)) {
             setMenuOpen(!menu.open);
         } else if (menu.open) {
             switch (updateMenu(menu, menuLayout(GetScreenWidth(), GetScreenHeight()))) {

@@ -17,4 +17,5 @@ public:
 private:
 	void DrawSpeedGraph(const class UMovePhysMovementComponent& Movement, float X, float Y, float W, float H);
 	void DrawHelp(float X, float Y);
+	void DrawMenu(const class AMovePhysCharacter& Pawn, const class UMovePhysMovementComponent& Movement);
 };

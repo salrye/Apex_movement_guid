@@ -101,6 +101,55 @@ void AMovePhysHUD::DrawHUD()
 
 	DrawSpeedGraph(Movement, 24.0f, Canvas->ClipY - 150.0f, 420.0f, 126.0f);
 	DrawHelp(Canvas->ClipX - 340.0f, 150.0f);
+	if (Pawn->IsMenuOpen())
+	{
+		DrawMenu(*Pawn, Movement);
+	}
+}
+
+void AMovePhysHUD::DrawMenu(const AMovePhysCharacter& Pawn, const UMovePhysMovementComponent& Movement)
+{
+	UFont* Big = GEngine->GetLargeFont();
+	UFont* Small = GEngine->GetSmallFont();
+	const FLinearColor Dim(0.6f, 0.6f, 0.6f);
+	const FLinearColor Sel(1.0f, 0.85f, 0.3f);
+
+	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), 0, 0, Canvas->ClipX, Canvas->ClipY);
+	const float W = 560.0f;
+	const float H = 330.0f;
+	const float X = (Canvas->ClipX - W) * 0.5f;
+	const float Y = (Canvas->ClipY - H) * 0.5f;
+	DrawRect(FLinearColor(0.09f, 0.1f, 0.13f, 0.97f), X, Y, W, H);
+	DrawText(TEXT("MENU  (F8)"), FLinearColor::White, X + 24, Y + 18, Big, 1.6f);
+
+	const int32 Selection = Pawn.GetMenuSelection();
+	auto Row = [&](int32 Item, float RowY, const FString& Label, const FString& Value, const FString& Sub)
+	{
+		const bool bSel = Selection == Item;
+		if (bSel)
+		{
+			DrawRect(FLinearColor(0.2f, 0.22f, 0.3f, 1.0f), X + 16, RowY - 6, W - 32, 62);
+			DrawText(TEXT(">"), Sel, X + 22, RowY + 4, Big, 1.3f);
+		}
+		DrawText(Label, bSel ? FLinearColor::White : Dim, X + 46, RowY, Small, 1.4f);
+		if (!Value.IsEmpty())
+		{
+			DrawText(FString::Printf(TEXT("<  %s  >"), *Value), bSel ? Sel : FLinearColor::White, X + 330, RowY + 2, Big, 1.3f);
+		}
+		if (!Sub.IsEmpty())
+		{
+			DrawText(Sub, Dim, X + 46, RowY + 26, Small, 1.1f);
+		}
+	};
+
+	const float Sens = Pawn.Sensitivity;
+	Row(AMovePhysCharacter::MenuSensitivity, Y + 80, TEXT("Mouse sensitivity (Apex scale)"), FString::Printf(TEXT("%.2f"), Sens),
+	    FString::Printf(TEXT("%.4f deg / count   (Shift = x10)"), AMovePhysCharacter::DegPerCount * Sens));
+	Row(AMovePhysCharacter::MenuTickRate, Y + 152, TEXT("Physics tick rate"), FString::Printf(TEXT("%.0f Hz"), Movement.GetTickRate()),
+	    TEXT("60 / 120 / 144 / 200 / 240"));
+	Row(AMovePhysCharacter::MenuResume, Y + 224, TEXT("Resume"), FString(), TEXT("Enter / Space"));
+
+	DrawText(TEXT("Up/Down: select    Left/Right or Wheel: change    F8: close"), Dim, X + 24, Y + H - 30, Small, 1.1f);
 }
 
 void AMovePhysHUD::DrawSpeedGraph(const UMovePhysMovementComponent& Movement, float X, float Y, float W, float H)
@@ -139,6 +188,7 @@ void AMovePhysHUD::DrawHelp(float X, float Y)
 		TEXT("R  respawn   V  3rd person"),
 		TEXT("T  slow x0.25   P  pause"),
 		TEXT("F2 physics tick rate"),
+		TEXT("F8 menu (mouse sensitivity)"),
 		TEXT("Esc (editor)  stop play"),
 	};
 	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), X - 10, Y - 8, 330, UE_ARRAY_COUNT(Lines) * 18.0f + 16);
