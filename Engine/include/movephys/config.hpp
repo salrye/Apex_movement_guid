@@ -1,0 +1,47 @@
+// 무브먼트 튜닝 값.
+// 단위: 길이 = u(유닛, 대략 1인치), 시간 = 초.
+// 손맛을 맞추기 위한 출발점일 뿐, 실제 게임에서 추출한 수치가 아니다.
+#pragma once
+
+namespace movephys {
+
+struct MovementConfig {
+    double tickRate = 60.0;           // 고정 시뮬레이션 주기(Hz)
+
+    double gravity = 750.0;           // u/s^2
+
+    // 지상 이동
+    double walkSpeed = 200.0;
+    double sprintSpeed = 300.0;
+    double crouchSpeed = 100.0;
+    double groundAccel = 10.0;        // 목표 속도에 도달하는 빠르기
+    double friction = 5.0;            // 지상 마찰 계수
+    double stopSpeed = 100.0;         // 이 속도 이하에서는 이 값 기준으로 마찰 → 딱 멈춤
+
+    // 공중 이동 (에어 스트레이프의 핵심)
+    double airAccel = 10.0;
+    double airSpeedCap = 30.0;        // 공중에서 한 방향으로 더할 수 있는 최대 속도 성분
+
+    // 점프
+    double jumpSpeed = 300.0;         // 최고 높이 = jumpSpeed^2 / (2*gravity) = 60u
+    double jumpBufferTime = 0.1;      // 착지 직전에 누른 점프를 기억하는 시간(버니합 판정 완화)
+
+    // 슬라이드
+    double slideStartSpeed = 250.0;   // 이 속도 이상에서 웅크리면 슬라이드
+    double slideEndSpeed = 120.0;     // 이 속도 아래로 떨어지면 슬라이드 종료
+    double slideBoost = 120.0;        // 슬라이드 시작 시 한 번 더해주는 속도
+    double slideBoostCooldown = 2.0;  // 부스트 재사용 대기시간(초): 슬라이드 연타 방지
+    double slideFrictionScale = 0.12; // 슬라이드 중 마찰 배율 (낮을수록 멀리 미끄러짐)
+
+    // 플레이어 충돌 박스
+    double hullHalfWidth = 16.0;
+    double standHeight = 72.0;
+    double crouchHeight = 48.0;
+
+    // 지형
+    double stepHeight = 18.0;         // 이 높이 이하의 턱/계단은 걸어서 올라가고, 내려갈 때는 바닥에 붙는다
+
+    double dt() const { return 1.0 / tickRate; }
+};
+
+}  // namespace movephys

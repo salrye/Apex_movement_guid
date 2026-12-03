@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Engine: configure (debug)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--preset", "debug"],
+      "options": { "cwd": "${workspaceFolder}/Engine" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Engine: build (debug)",
+      "type": "shell",
+      "command": "cmake",
+      "args": ["--build", "--preset", "debug"],
+      "options": { "cwd": "${workspaceFolder}/Engine" },
+      "dependsOn": ["Engine: configure (debug)"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": {
+        "base": "$gcc",
+        "fileLocation": "absolute"
+      }
+    },
+    {
+      "label": "Engine: test",
+      "type": "shell",
+      "command": "ctest",
+      "args": ["--preset", "debug"],
+      "options": { "cwd": "${workspaceFolder}/Engine" },
+      "dependsOn": ["Engine: build (debug)"],
+      "group": "test",
+      "problemMatcher": []
+    }
+  ]
+}

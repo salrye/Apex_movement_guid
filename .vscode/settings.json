@@ -1,0 +1,7 @@
+{
+  // CMake 프로젝트가 저장소 최상위가 아니라 Engine/ 아래에 있으므로 위치를 알려준다
+  "cmake.sourceDirectory": "${workspaceFolder}/Engine",
+  "cmake.useCMakePresets": "always",
+  // 자동완성/빨간 줄을 CMake 설정(include 경로, C++20)에 맞춘다
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"
+}
