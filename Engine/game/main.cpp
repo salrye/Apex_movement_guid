@@ -65,12 +65,14 @@ Color darker(Color c) {
 }
 
 const char* stateText(const Player& p) {
+    if (p.onZipline()) return p.zipVertical ? "ZIPLINE (vertical)" : "ZIPLINE";
     if (p.sliding) return "SLIDE";
     if (!p.onGround) return p.crouched ? "AIR (crouch)" : "AIR";
     return p.crouched ? "CROUCH" : "GROUND";
 }
 
 Color stateColor(const Player& p) {
+    if (p.onZipline()) return {60, 170, 220, 255};
     if (p.sliding) return ORANGE;
     if (!p.onGround) return SKYBLUE;
     return p.crouched ? YELLOW : LIGHTGRAY;
@@ -126,6 +128,7 @@ void drawHelp(int x, int y, const char* areaName) {
         "Space / Wheel down  jump (wheel = bhop)",
         "  ...at a wall      wall jump (in air)",
         "Ctrl                crouch, slide when fast",
+        "E                   grab zipline (Space = jump off, Ctrl = drop)",
         "",
         "R                   respawn here",
         "P                   pause,  N = step 1 tick",
@@ -136,8 +139,8 @@ void drawHelp(int x, int y, const char* areaName) {
         "F2                  move commands (Up/Down)",
         "F3                  key display on/off",
         "",
-        "1-6                 guide maps (one move each)",
-        "7-9, 0              test areas",
+        "1-8                 guide maps (one move each)",
+        "9, 0                test areas (more with ])",
         "[ / ]               previous / next area",
     };
     const int lineH = 20;
@@ -265,6 +268,8 @@ void drawKeyDisplay(float x, float y, const KeyDisplay& kd, const Player& p, con
 
     const float wx = x + 3 * (k + g);  // 휠 열
     drawKey({x + (k + g), y, k, k}, "W", IsKeyDown(KEY_W));
+    drawKey({x + 2 * (k + g), y, k, k}, "E", IsKeyDown(KEY_E), p.onZipline() ? "ZIP" : "use",
+            p.onZipline() ? Color{60, 170, 220, 255} : Color{60, 150, 85, 255});
     drawKey({wx, y, 96, k}, "Wheel up", kd.wheelUpFlash > 0.0, "forward");
     drawKey({x, y + (k + g), k, k}, "A", IsKeyDown(KEY_A));
     drawKey({x + (k + g), y + (k + g), k, k}, "S", IsKeyDown(KEY_S));
@@ -304,6 +309,8 @@ Color moveColor(game::Move m) {
         case game::Move::AirStrafe: return SKYBLUE;
         case game::Move::BunnyHop: return GREEN;
         case game::Move::WallBounce: return {230, 120, 230, 255};
+        case game::Move::ZipJump: return {90, 200, 240, 255};
+        case game::Move::VerticalZip: return {120, 230, 200, 255};
         default: return LIGHTGRAY;
     }
 }
@@ -609,7 +616,7 @@ int main() {
     const MovementConfig cfg;
 
     std::size_t spawnIndex = 0;
-    Simulation sim(cfg, map.solids(), map.spawns[spawnIndex].pos);
+    Simulation sim(cfg, std::make_shared<movephys::BoxWorld>(map.solids(), map.ziplines), map.spawns[spawnIndex].pos);
     PauseMenu menu;
     // 저장된 설정 불러오기 (감도, 틱 속도)
     Settings settings = loadSettings();
@@ -721,7 +728,7 @@ int main() {
         if (playing) {
             if (IsKeyPressed(KEY_SPACE)) pendingJump = true;
             if (IsKeyPressed(KEY_R)) respawn(spawnIndex);
-            // 구역: 1~6 = 가이드맵, 7~9·0 = 테스트 구역, [ / ] = 이전 / 다음 (전체 순환)
+            // 구역: 1~8 = 가이드맵, 9·0 = 테스트 구역, [ / ] = 이전 / 다음 (전체 순환)
             for (std::size_t i = 0; i < map.spawns.size() && i < 10; ++i) {
                 if (IsKeyPressed(i == 9 ? KEY_ZERO : KEY_ONE + static_cast<int>(i))) respawn(i);
             }
@@ -733,7 +740,7 @@ int main() {
                 int key;
                 const char* name;
             } logged[] = {{KEY_W, "W"}, {KEY_A, "A"}, {KEY_S, "S"}, {KEY_D, "D"}, {KEY_LEFT_SHIFT, "Shift"},
-                          {KEY_LEFT_CONTROL, "Ctrl"}, {KEY_SPACE, "Space"}};
+                          {KEY_LEFT_CONTROL, "Ctrl"}, {KEY_SPACE, "Space"}, {KEY_E, "E"}};
             for (const auto& k : logged) {
                 if (IsKeyPressed(k.key)) inputLog.push(k.name, realNow);
             }
@@ -754,6 +761,7 @@ int main() {
             in.forward = (IsKeyDown(KEY_W) ? 1.0 : 0.0) - (IsKeyDown(KEY_S) ? 1.0 : 0.0);
             in.right = (IsKeyDown(KEY_D) ? 1.0 : 0.0) - (IsKeyDown(KEY_A) ? 1.0 : 0.0);
             in.crouch = IsKeyDown(KEY_LEFT_CONTROL);
+            in.use = IsKeyDown(KEY_E);
             if (IsKeyPressed(KEY_LEFT_SHIFT)) pendingSprintToggle = true;
             jumpHeld = IsKeyDown(KEY_SPACE);
         }
@@ -821,6 +829,15 @@ int main() {
             const Color c = toColor(b.color);
             drawBox(b.box, c, darker(c));
         }
+        // 집라인: 굵게 보이도록 줄을 3가닥, 잡을 수 있으면 노랑, 타는 중이면 초록
+        {
+            const int grab = movephys::findGrabbableZipline(p, sim.world(), cfg);
+            for (std::size_t i = 0; i < map.ziplines.size(); ++i) {
+                const movephys::Zipline& z = map.ziplines[i];
+                const Color c = p.zipline == static_cast<int>(i) ? GREEN : (grab == static_cast<int>(i) ? YELLOW : RAYWHITE);
+                for (const Vec3 o : {Vec3{0, 0, 0}, Vec3{0, 0, 1.5}, Vec3{1.5, 1.5, 0}}) DrawLine3D(toRl(z.a + o), toRl(z.b + o), c);
+            }
+        }
         if (thirdPerson) {
             const AABB hull = movephys::playerBox(feet, p.hull(cfg));
             DrawCubeWiresV(toRl((hull.min + hull.max) * 0.5),
@@ -844,6 +861,10 @@ int main() {
         DrawText(buf, 24, 72, 20, LIGHTGRAY);
         DrawText(stateText(p), 24, 100, 28, stateColor(p));
         if (p.sprinting) DrawText("SPRINT", 24 + MeasureText(stateText(p), 28) + 16, 104, 22, GREEN);
+        if (movephys::findGrabbableZipline(p, sim.world(), cfg) >= 0) {
+            const char* hint = "[E] GRAB ZIPLINE";
+            DrawText(hint, (sw - MeasureText(hint, 26)) / 2, sh / 2 + 40, 26, YELLOW);
+        }
         // 웅크렸는데 속도가 모자라 슬라이드가 안 될 때 이유를 보여준다
         if (p.onGround && p.crouched && !p.sliding && in.forward > 0.0 && speed < cfg.slideStartSpeed) {
             std::snprintf(buf, sizeof buf, "slide needs %.0f+ u/s (sprint first)", cfg.slideStartSpeed);

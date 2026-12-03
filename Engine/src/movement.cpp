@@ -232,7 +232,154 @@ double wishSpeedFor(const Player& p, const Input& in, const MovementConfig& cfg)
     return cfg.walkSpeed;
 }
 
+void tickTimers(Player& p, double dt) {
+    p.jumpBuffer = std::max(0.0, p.jumpBuffer - dt);
+    p.slideBoostTimer = std::max(0.0, p.slideBoostTimer - dt);
+    p.wallContactTimer = std::max(0.0, p.wallContactTimer - dt);
+    p.wallJumpTimer = std::max(0.0, p.wallJumpTimer - dt);
+    p.zipCooldown = std::max(0.0, p.zipCooldown - dt);
+}
+
+// ---------------------------------------------------------------------------
+// 집라인
+// ---------------------------------------------------------------------------
+
+/// 선분 a-b 위에서 점 q 에 가장 가까운 위치 (0..1)
+double closestT(const Zipline& z, const Vec3& q) {
+    const Vec3 d = z.b - z.a;
+    const double len2 = d.dot(d);
+    if (len2 < 1e-12) return 0.0;
+    return std::clamp((q - z.a).dot(d) / len2, 0.0, 1.0);
+}
+
+Vec3 pointAt(const Zipline& z, double t) { return z.a + (z.b - z.a) * t; }
+
+bool isVertical(const Zipline& z, const MovementConfig& cfg) {
+    return std::abs((z.b - z.a).normalized().z) >= cfg.verticalZiplineMinZ;
+}
+
+void detachZipline(Player& p, ZipEvent why, const MovementConfig& cfg) {
+    p.zipline = -1;
+    p.zipCooldown = cfg.ziplineRegrabCooldown;
+    p.zipEvent = why;
+    p.onGround = false;
+}
+
+void attachZipline(Player& p, int index, double t, const Zipline& z, const YawBasis& basis, const MovementConfig& cfg) {
+    const Vec3 dir = (z.b - z.a).normalized();
+    p.zipVertical = isVertical(z, cfg);
+    if (p.zipVertical) {
+        p.zipDir = dir.z > 0.0 ? 1.0 : -1.0;  // 수직 집라인은 항상 위로
+    } else {
+        // 바라보는 쪽으로 탄다 (정확히 옆을 보면 지금 움직이던 쪽)
+        const double facing = basis.forward.x * dir.x + basis.forward.y * dir.y;
+        p.zipDir = facing > 1e-6 ? 1.0 : (facing < -1e-6 ? -1.0 : (p.vel.dot(dir) >= 0.0 ? 1.0 : -1.0));
+    }
+    // 줄 방향으로 이미 움직이던 속도는 이어받는다
+    p.zipSpeed = std::max(0.0, p.vel.dot(dir * p.zipDir));
+    p.zipline = index;
+    p.zipT = t;
+    p.pos = pointAt(z, t) - Vec3{0, 0, cfg.ziplineHangHeight};
+    p.vel = dir * (p.zipDir * p.zipSpeed);
+    p.onGround = false;
+    p.sliding = false;
+    p.crouched = false;
+    p.sprinting = false;
+    p.wallJumpCount = 0;  // 줄에 매달리면 착지와 같이 벽점프 횟수 초기화
+    p.jumpBuffer = 0.0;   // 잡기 직전에 누른 점프로 바로 내리지 않게
+    p.zipEvent = ZipEvent::Attach;
+}
+
+/// 줄을 타고 한 틱 이동. 점프 = 속도를 가지고 내리기, 웅크리기(누른 순간) = 그냥 떨어지기, 끝 = 날아가며 내리기
+void rideZipline(Player& p, const Input& in, bool crouchPressed, const YawBasis& basis, const CollisionWorld& world,
+                 const MovementConfig& cfg, double dt) {
+    const auto& lines = world.ziplines();
+    if (p.zipline >= static_cast<int>(lines.size())) {
+        detachZipline(p, ZipEvent::Drop, cfg);
+        return;
+    }
+    const Zipline& z = lines[static_cast<std::size_t>(p.zipline)];
+    const Vec3 d = z.b - z.a;
+    const double len = d.length();
+    const Vec3 dir = d * (1.0 / std::max(len, 1e-9));
+
+    // 목표 속도로 가속/감속
+    const double target = p.zipVertical ? cfg.verticalZiplineSpeed : cfg.ziplineSpeed;
+    const double step = cfg.ziplineAccel * dt;
+    p.zipSpeed = p.zipSpeed < target ? std::min(target, p.zipSpeed + step) : std::max(target, p.zipSpeed - step);
+    const Vec3 rideVel = dir * (p.zipDir * p.zipSpeed);
+    (void)in;
+
+    // 점프: 줄 속도를 그대로 가지고 위로 뛰어 내린다 (집라인 점프)
+    if (p.jumpBuffer > 0.0) {
+        p.vel = rideVel;
+        p.vel.z = std::max(p.vel.z, cfg.ziplineJumpSpeed);
+        if (p.zipVertical) {  // 수직 줄에서는 시선 방향으로 밀어 줘야 줄에서 떨어진다
+            p.vel.x += basis.forward.x * cfg.ziplineJumpPush;
+            p.vel.y += basis.forward.y * cfg.ziplineJumpPush;
+        }
+        p.jumpBuffer = 0.0;
+        detachZipline(p, ZipEvent::Jump, cfg);
+        return;
+    }
+    // 웅크리기를 누른 순간: 그냥 놓고 떨어진다
+    if (crouchPressed) {
+        p.vel = rideVel;
+        detachZipline(p, ZipEvent::Drop, cfg);
+        return;
+    }
+
+    // 줄을 따라 이동 (매달린 몸이 벽에 부딪히면 놓친다)
+    const double newT = std::clamp(p.zipT + p.zipDir * p.zipSpeed * dt / std::max(len, 1e-9), 0.0, 1.0);
+    const bool reachedEnd = (p.zipDir > 0.0 && newT >= 1.0) || (p.zipDir < 0.0 && newT <= 0.0);
+    const Vec3 targetPos = pointAt(z, newT) - Vec3{0, 0, cfg.ziplineHangHeight};
+    const Hull standing{cfg.hullHalfWidth, cfg.standHeight};
+    const TraceResult tr = world.trace(p.pos, targetPos, standing);
+    if (tr.startSolid || tr.hit) {
+        if (!tr.startSolid) p.pos = tr.endPos;
+        p.vel = {};
+        detachZipline(p, ZipEvent::Blocked, cfg);
+        return;
+    }
+    p.pos = targetPos;
+    p.zipT = newT;
+    p.vel = rideVel;
+
+    if (reachedEnd) {
+        if (p.zipVertical && rideVel.z > 0.0) {
+            // 수직 집라인 꼭대기: 바라보는 쪽 앞으로 밀어 올려 준다 (난간 위로 올라서기)
+            p.vel = basis.forward * cfg.verticalZiplineExitPush;
+            p.vel.z = cfg.verticalZiplineExitUp;
+            detachZipline(p, ZipEvent::TopExit, cfg);
+        } else {
+            detachZipline(p, ZipEvent::End, cfg);  // 줄 속도 그대로 날아간다
+        }
+    }
+}
+
 }  // namespace
+
+int findGrabbableZipline(const Player& p, const CollisionWorld& world, const MovementConfig& cfg, double* outT) {
+    if (p.onZipline() || p.zipCooldown > 0.0) return -1;
+    const Vec3 hands = p.pos + Vec3{0, 0, cfg.ziplineHangHeight};
+    const Hull standing{cfg.hullHalfWidth, cfg.standHeight};
+    const auto& lines = world.ziplines();
+    int best = -1;
+    double bestDist = cfg.ziplineGrabRadius;
+    double bestT = 0.0;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const double t = closestT(lines[i], hands);
+        const double dist = (pointAt(lines[i], t) - hands).length();
+        if (dist > bestDist) continue;
+        // 매달릴 자리가 벽 속이면 못 잡는다
+        if (!world.isFree(pointAt(lines[i], t) - Vec3{0, 0, cfg.ziplineHangHeight}, standing)) continue;
+        best = static_cast<int>(i);
+        bestDist = dist;
+        bestT = t;
+    }
+    if (outT && best >= 0) *outT = bestT;
+    return best;
+}
 
 // ---------------------------------------------------------------------------
 // 한 틱
@@ -257,6 +404,19 @@ void tickPlayer(Player& p, const Input& in, const CollisionWorld& world, const M
     if (in.sprintToggle) p.sprinting = !p.sprinting;
     if (in.forward <= 0.0) p.sprinting = false;
 
+    const bool crouchPressed = in.crouch && !p.crouchHeld;
+    p.crouchHeld = in.crouch;
+    p.wallJumped = false;
+    p.zipEvent = ZipEvent::None;
+
+    // 2-1) 집라인을 타는 중이면 줄을 따라서만 움직인다 (마찰·중력·충돌 이동 없음)
+    if (p.onZipline()) {
+        // 이번 틱에 내렸으면 다음 틱부터 일반 공중 이동
+        rideZipline(p, in, crouchPressed, basis, world, cfg, dt);
+        tickTimers(p, dt);
+        return;
+    }
+
     // 3) 웅크리기 / 슬라이드. 웅크리면 달리기는 끊긴다 (슬라이드는 속도로 판정하므로 그대로 나간다)
     updateCrouch(p, in.crouch, world, cfg);
     if (p.crouched) p.sprinting = false;
@@ -275,7 +435,6 @@ void tickPlayer(Player& p, const Input& in, const CollisionWorld& world, const M
 
     // 4-1) 벽점프 (월 바운스): 공중에서 최근 벽에 닿았고 점프 입력이 있으면 벽을 차고 튕겨 나간다.
     //      벽을 향하던 속도는 버리고, 벽을 따라가던 속도는 유지한 채 바깥·위쪽 속도를 더한다.
-    p.wallJumped = false;
     if (!p.onGround && p.jumpBuffer > 0.0 && p.wallContactTimer > 0.0 && p.wallJumpTimer <= 0.0 &&
         p.wallJumpCount < cfg.maxWallJumps) {
         const Vec3& n = p.wallNormal;
@@ -330,11 +489,15 @@ void tickPlayer(Player& p, const Input& in, const CollisionWorld& world, const M
     if (!p.onGround) p.sliding = false;
     if (p.onGround) p.wallJumpCount = 0;  // 착지하면 벽점프 횟수 초기화
 
-    // 9) 타이머
-    p.jumpBuffer = std::max(0.0, p.jumpBuffer - dt);
-    p.wallContactTimer = std::max(0.0, p.wallContactTimer - dt);
-    p.wallJumpTimer = std::max(0.0, p.wallJumpTimer - dt);
-    p.slideBoostTimer = std::max(0.0, p.slideBoostTimer - dt);
+    // 9) 집라인 잡기: E 를 누르고 있고 손 닿는 곳에 줄이 있으면 매달린다 (다음 틱부터 줄을 탄다)
+    if (in.use) {
+        double t = 0.0;
+        const int z = findGrabbableZipline(p, world, cfg, &t);
+        if (z >= 0) attachZipline(p, z, t, world.ziplines()[static_cast<std::size_t>(z)], basis, cfg);
+    }
+
+    // 10) 타이머
+    tickTimers(p, dt);
 }
 
 }  // namespace movephys

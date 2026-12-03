@@ -47,6 +47,18 @@ const std::array<MoveGuide, kMoveCount>& moveGuides() {
           "Space / Wheel down (0.12s grace)",
           "Release W, steer with A/D + mouse"},
          "Up to 3 per airtime. Speed along the wall is kept."},
+        {Move::ZipJump, "Zipline Jump", true,
+         {"Jump under the rope, hold E to grab",
+          "Look the way you want to ride",
+          "Ride to the red strip (450 u/s)",
+          "Space / Wheel down: jump off with rope speed"},
+         "Ctrl drops off. Rope speed carries into the jump -> slide / bhop."},
+        {Move::VerticalZip, "Vertical Zipline", true,
+         {"Walk to the vertical rope, hold E",
+          "Ride up (550 u/s)",
+          "Look at the ledge while riding",
+          "At the top you are pushed onto the ledge"},
+         "Space mid-rope jumps off toward where you look."},
         {Move::TapStrafe, "Tap Strafe", false,
          {"Slide jump",
           "In air: hold A/D, turn mouse that way",
@@ -133,6 +145,20 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
             std::snprintf(buf, sizeof buf, "WALL BOUNCE %d/%d  %.0f u/s", p.wallJumpCount, cfg.maxWallJumps, speed);
             push(Move::WallBounce, buf, time);
         }
+    }
+
+    // 집라인
+    if (p.zipEvent == movephys::ZipEvent::Jump) {
+        std::snprintf(buf, sizeof buf, "ZIPLINE JUMP  %.0f u/s", speed);
+        push(Move::ZipJump, buf, time);
+    } else if (p.zipEvent == movephys::ZipEvent::TopExit) {
+        push(Move::VerticalZip, "VERTICAL ZIPLINE  top", time);
+    }
+    if (p.zipEvent == movephys::ZipEvent::Attach) bhopChain_ = 0;
+    if (prev_.onZipline() && !p.onZipline()) {  // 줄에서 내림 = 새 체공 시작
+        takeoffSpeed_ = speed;
+        strafed_ = false;
+        wallJumpedInAir_ = false;
     }
 
     // 착지: 공중에서 늘어난 속도 = 에어 스트레이프 (벽점프로 얻은 속도는 제외)

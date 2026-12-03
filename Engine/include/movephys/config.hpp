@@ -34,6 +34,19 @@ struct MovementConfig {
     int maxWallJumps = 3;             // 한 번 공중에 떠 있는 동안 가능한 벽점프 횟수 (착지 시 초기화)
     double wallMaxNormalZ = 0.5;      // 법선 |z| 가 이 값 이하인 면만 벽으로 본다 (약 60도 이상 가파른 면)
 
+    // 집라인: 공중(또는 지상)에서 줄 가까이에서 E(use) → 매달려 탄다
+    double ziplineSpeed = 450.0;          // 가로/경사 집라인 목표 속도 (기울기와 상관없이 일정)
+    double verticalZiplineSpeed = 550.0;  // 수직 집라인 올라가는 속도
+    double ziplineAccel = 1500.0;         // 목표 속도까지 가속/감속 (u/s^2)
+    double ziplineGrabRadius = 80.0;     // 손 위치(발 + ziplineHangHeight)에서 줄까지 이 거리 안이면 잡을 수 있다
+    double ziplineHangHeight = 76.0;      // 매달렸을 때 줄 ~ 발 높이 차이
+    double ziplineJumpSpeed = 250.0;      // 줄에서 점프로 내릴 때 위쪽 속도 (줄 속도는 그대로 가져간다)
+    double ziplineJumpPush = 150.0;       // 수직 집라인에서 점프로 내릴 때 시선 방향으로 미는 속도
+    double ziplineRegrabCooldown = 0.4;   // 내린 뒤 다시 잡을 수 있기까지(초)
+    double verticalZiplineMinZ = 0.9;     // 줄 방향의 |z| 가 이 이상이면 수직 집라인
+    double verticalZiplineExitUp = 200.0;   // 수직 집라인 꼭대기에서 내릴 때 위쪽 속도
+    double verticalZiplineExitPush = 250.0; // 수직 집라인 꼭대기에서 내릴 때 시선 방향(수평) 속도
+
     // 슬라이드
     double slideStartSpeed = 250.0;   // 이 속도 이상에서 웅크리면 슬라이드
     double slideEndSpeed = 120.0;     // 이 속도 아래로 떨어지면 슬라이드 종료

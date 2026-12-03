@@ -27,6 +27,8 @@ namespace
 		case game::Move::AirStrafe: return FLinearColor(0.4f, 0.75f, 1.0f);
 		case game::Move::BunnyHop: return FLinearColor(0.3f, 0.9f, 0.4f);
 		case game::Move::WallBounce: return FLinearColor(0.9f, 0.47f, 0.9f);
+		case game::Move::ZipJump: return FLinearColor(0.35f, 0.78f, 0.94f);
+		case game::Move::VerticalZip: return FLinearColor(0.47f, 0.9f, 0.78f);
 		default: return FLinearColor(0.8f, 0.8f, 0.8f);
 		}
 	}
@@ -38,6 +40,7 @@ namespace
 {
 	const TCHAR* StateText(const movephys::Player& P)
 	{
+		if (P.onZipline()) return P.zipVertical ? TEXT("ZIPLINE (vertical)") : TEXT("ZIPLINE");
 		if (P.sliding) return TEXT("SLIDE");
 		if (!P.onGround) return P.crouched ? TEXT("AIR (crouch)") : TEXT("AIR");
 		return P.crouched ? TEXT("CROUCH") : TEXT("GROUND");
@@ -45,6 +48,7 @@ namespace
 
 	FLinearColor StateColor(const movephys::Player& P)
 	{
+		if (P.onZipline()) return FLinearColor(0.25f, 0.65f, 0.85f);
 		if (P.sliding) return FLinearColor(1.0f, 0.6f, 0.1f);
 		if (!P.onGround) return FLinearColor(0.4f, 0.75f, 1.0f);
 		return P.crouched ? FLinearColor::Yellow : FLinearColor(0.85f, 0.85f, 0.85f);
@@ -125,6 +129,11 @@ void AMovePhysHUD::DrawHUD()
 	{
 		DrawRect(FLinearColor::White, Canvas->ClipX * 0.5f - 2.0f, Canvas->ClipY * 0.5f - 2.0f, 4.0f, 4.0f);
 	}
+	// 집라인을 잡을 수 있는 위치면 안내
+	if (Movement.CanGrabZipline())
+	{
+		DrawCenteredText(TEXT("[E] GRAB ZIPLINE"), FLinearColor::Yellow, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.5f + 40.0f, Big, 1.2f);
+	}
 
 	DrawSpeedGraph(Movement, 24.0f, Canvas->ClipY - 150.0f, 420.0f, 126.0f);
 	DrawHelp(34.0f, 210.0f);  // 왼쪽 (오른쪽 아래는 입력 창)
@@ -190,6 +199,9 @@ void AMovePhysHUD::DrawInputWindow(const AMovePhysCharacter& Pawn)
 	const float Y = Y0 + 32.0f;
 	const float WheelX = X + 3 * (K + G);
 	DrawKey(X + (K + G), Y, K, K, TEXT("W"), PC->IsInputKeyDown(EKeys::W));
+	const bool bZip = P && P->onZipline();
+	DrawKey(X + 2 * (K + G), Y, K, K, TEXT("E"), PC->IsInputKeyDown(EKeys::E), bZip ? TEXT("ZIP") : TEXT("use"),
+	        bZip ? FLinearColor(0.25f, 0.65f, 0.85f) : FLinearColor(0.2f, 0.6f, 0.3f));
 	DrawKey(WheelX, Y, WheelW, K, TEXT("Wheel up"), Pawn.IsWheelUpLit(), TEXT("forward"));
 	DrawKey(X, Y + (K + G), K, K, TEXT("A"), PC->IsInputKeyDown(EKeys::A));
 	DrawKey(X + (K + G), Y + (K + G), K, K, TEXT("S"), PC->IsInputKeyDown(EKeys::S));
@@ -413,15 +425,16 @@ void AMovePhysHUD::DrawHelp(float X, float Y)
 		TEXT("Shift             sprint toggle"),
 		TEXT("Space / Wheel dn  jump (wheel = bhop)"),
 		TEXT("Ctrl              crouch / slide"),
-		TEXT("1-6               guide maps (one move each)"),
-		TEXT("7-9, 0            test areas   [ / ] prev/next"),
+		TEXT("E                 grab zipline (Space jump off, Ctrl drop)"),
+		TEXT("1-8               guide maps (one move each)"),
+		TEXT("9, 0              test areas   [ / ] prev/next"),
 		TEXT("R  respawn   V  3rd person"),
 		TEXT("T  slow x0.25   P  pause"),
 		TEXT("F2 physics tick rate"),
 		TEXT("F8 menu (mouse sensitivity)"),
 		TEXT("Esc (editor)  stop play"),
 	};
-	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), X - 10, Y - 8, 330, UE_ARRAY_COUNT(Lines) * 18.0f + 16);
+	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), X - 10, Y - 8, 400, UE_ARRAY_COUNT(Lines) * 18.0f + 16);
 	for (int32 i = 0; i < UE_ARRAY_COUNT(Lines); ++i)
 	{
 		DrawText(Lines[i], FLinearColor(0.92f, 0.92f, 0.92f), X, Y + i * 18.0f, GEngine->GetSmallFont(), 1.0f);

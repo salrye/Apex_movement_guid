@@ -18,7 +18,12 @@ public:
 	virtual movephys::TraceResult trace(const movephys::Vec3& Start, const movephys::Vec3& End,
 	                                    const movephys::Hull& Hull) const override;
 
+	/// 집라인 (movephys 좌표). 충돌은 없고 줄 타기에만 쓴다
+	void SetZiplines(std::vector<movephys::Zipline> InLines) { Ziplines = MoveTemp(InLines); }
+	virtual const std::vector<movephys::Zipline>& ziplines() const override { return Ziplines; }
+
 private:
+	std::vector<movephys::Zipline> Ziplines;
 	TWeakObjectPtr<UWorld> World;
 	TWeakObjectPtr<const AActor> IgnoredActor;
 	ECollisionChannel Channel;

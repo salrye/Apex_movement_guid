@@ -14,8 +14,8 @@
 
 namespace game {
 
-enum class Move { Slide, SlideJump, JumpSlide, AirStrafe, BunnyHop, WallBounce, TapStrafe, Superglide };
-inline constexpr std::size_t kMoveCount = 8;
+enum class Move { Slide, SlideJump, JumpSlide, AirStrafe, BunnyHop, WallBounce, ZipJump, VerticalZip, TapStrafe, Superglide };
+inline constexpr std::size_t kMoveCount = 10;
 
 inline std::size_t index(Move m) { return static_cast<std::size_t>(m); }
 

@@ -42,13 +42,14 @@ constexpr double kLaneStartX = kGuideX0 + 140.0;  // 레인 출발점 (lx = 0)
 constexpr double kLaneWidth = 600.0;
 constexpr double kLanePitch = 640.0;  // 레인 + 칸막이 간격
 constexpr double kLaneY0 = -2000.0;
-constexpr double kDividerHeight = 320.0;
+constexpr double kDividerHeight = 420.0;  // 수직 집라인 턱(280) 위에서 점프해도 못 넘는 높이
 constexpr double kStripHeight = 2.0;  // 바닥 색 띠 두께 (충돌 없음)
 constexpr double kCeilingZ = 56.0;    // 터널 천장: 선 키(72)는 못 들어가고 웅크린 키(48)는 통과
 constexpr Rgba kWallColor{70, 75, 90, 255};
 constexpr Rgba kLaneWallColor{85, 90, 110, 255};
 constexpr Rgba kObstacleColor{150, 100, 200, 255};
 constexpr Rgba kLavaColor{110, 25, 25, 255};
+constexpr Rgba kRopePoleColor{200, 200, 210, 255};
 
 }  // namespace
 
@@ -68,7 +69,7 @@ TestMap buildTestMap() {
     solid(AABB::fromSize(kEastX, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);
 
     // =======================================================================
-    // 가이드맵: 레인 6개. 모두 +x 방향으로 달린다. 바닥 색 띠 = 그 자리에서 할 입력
+    // 가이드맵: 레인 8개. 모두 +x 방향으로 달린다. 바닥 색 띠 = 그 자리에서 할 입력
     // =======================================================================
     struct Lane {
         double yLo, yHi;
@@ -78,7 +79,7 @@ TestMap buildTestMap() {
         return Lane{lo, lo + kLaneWidth};
     };
     // 레인 사이 칸막이 벽
-    for (int i = 0; i <= 6; ++i) {
+    for (int i = 0; i <= 8; ++i) {
         const double y = kLaneY0 + kLanePitch * i - 36.0;
         solid(AABB::fromSize(kGuideX0, y, 0, kEastX - kGuideX0, 32, kDividerHeight), kLaneWallColor);
     }
@@ -151,6 +152,40 @@ TestMap buildTestMap() {
     strip(5, 900, 1000, strip::kWall);
     block(5, 1000, 1060, 0, kLaneWidth, 0, kDividerHeight, strip::kWall);
     addGuide(5, Move::WallBounce, "Wall Bounce");
+
+    // 줄과 양 끝 기둥 (기둥은 장식: 충돌 없음)
+    auto rope = [&](Vec3 a, Vec3 b) {
+        m.ziplines.push_back({a, b});
+        for (const Vec3& e : {a, b}) decor(AABB{{e.x - 3, e.y - 3, 0}, {e.x + 3, e.y + 3, e.z + 6}}, kRopePoleColor);
+    };
+
+    // [7] 집라인 점프: 빨간 띠에서 점프해 줄을 잡고(E) 낮은 벽(90u) 위를 타고 간다.
+    //     줄 끝 직전 빨간 띠(벽 윗면)에서 점프하면 줄 속도를 그대로 들고 용암을 넘어 금색에 착지.
+    //     점프 없이 줄 끝까지 가면 용암에 떨어진다
+    {
+        const Lane l = lane(6);
+        const double cy = (l.yLo + l.yHi) * 0.5;
+        strip(6, 0, 400, strip::kSprint);
+        strip(6, 400, 480, strip::kJump);
+        block(6, 700, 1900, 0, kLaneWidth, 0, 90, kLaneWallColor);
+        decor(AABB{{kLaneStartX + 1780, l.yLo + 40, 90}, {kLaneStartX + 1900, l.yHi - 40, 90 + kStripHeight}}, strip::kJump);
+        strip(6, 1900, 2180, kLavaColor);
+        strip(6, 2180, 2600, strip::kGoal);
+        rope({kLaneStartX + 440, cy, 200}, {kLaneStartX + 1900, cy, 175});  // 살짝 내리막 (경사 집라인)
+        addGuide(6, Move::ZipJump, "Zipline Jump");
+    }
+
+    // [8] 수직 집라인: 보라 띠(줄 아래)에서 E → 위로 올라가 높이 280 턱 위 금색 띠에 내린다 (턱 쪽을 보고 있기)
+    {
+        const Lane l = lane(7);
+        const double cy = (l.yLo + l.yHi) * 0.5;
+        strip(7, 0, 500, strip::kSprint);
+        strip(7, 500, 600, strip::kWall);
+        block(7, 600, 1200, 0, kLaneWidth, 0, 280, kObstacleColor);
+        decor(AABB{{kLaneStartX + 700, l.yLo + 40, 280}, {kLaneStartX + 1000, l.yHi - 40, 280 + kStripHeight}}, strip::kGoal);
+        rope({kLaneStartX + 560, cy, 10}, {kLaneStartX + 560, cy, 390});
+        addGuide(7, Move::VerticalZip, "Vertical Zipline");
+    }
 
     // =======================================================================
     // 테스트 구역

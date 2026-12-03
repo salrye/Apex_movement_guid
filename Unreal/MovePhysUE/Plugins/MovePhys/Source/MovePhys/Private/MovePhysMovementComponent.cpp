@@ -23,10 +23,23 @@ void UMovePhysMovementComponent::BeginPlay()
 	Super::BeginPlay();
 
 	AActor* Owner = GetOwner();
-	auto World = std::make_shared<FMovePhysCollisionWorld>(GetWorld(), Owner);
+	CollisionWorld = std::make_shared<FMovePhysCollisionWorld>(GetWorld(), Owner);
 	const FVector Start = Owner ? Owner->GetActorLocation() : FVector::ZeroVector;
-	Sim = MakeUnique<movephys::Simulation>(Config, World, MovePhysUnits::FromUnreal(Start));
+	Sim = MakeUnique<movephys::Simulation>(Config, CollisionWorld, MovePhysUnits::FromUnreal(Start));
 	FeetLocation = Start;
+}
+
+void UMovePhysMovementComponent::SetZiplines(std::vector<movephys::Zipline> Lines)
+{
+	if (CollisionWorld)
+	{
+		CollisionWorld->SetZiplines(MoveTemp(Lines));
+	}
+}
+
+bool UMovePhysMovementComponent::CanGrabZipline() const
+{
+	return Sim && movephys::findGrabbableZipline(Sim->player(), Sim->world(), Config) >= 0;
 }
 
 const movephys::Player* UMovePhysMovementComponent::GetPlayer() const
@@ -34,11 +47,13 @@ const movephys::Player* UMovePhysMovementComponent::GetPlayer() const
 	return Sim ? &Sim->player() : nullptr;
 }
 
-void UMovePhysMovementComponent::SetFrameInput(float Forward, float Right, bool bInJumpHeld, bool bCrouchHeld, double ViewYawDeg)
+void UMovePhysMovementComponent::SetFrameInput(float Forward, float Right, bool bInJumpHeld, bool bCrouchHeld, double ViewYawDeg,
+                                               bool bUseHeld)
 {
 	FrameInput.forward = FMath::Clamp(Forward, -1.0f, 1.0f);
 	FrameInput.right = FMath::Clamp(Right, -1.0f, 1.0f);
 	FrameInput.crouch = bCrouchHeld;
+	FrameInput.use = bUseHeld;
 	FrameInput.yaw = MovePhysUnits::YawFromUnreal(ViewYawDeg);
 	bJumpHeld = bInJumpHeld;
 }

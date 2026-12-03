@@ -16,8 +16,12 @@ struct Input {
     bool jump = false;
     bool crouch = false;
     bool sprintToggle = false;  // 달리기 키를 "누른 순간"(한 틱만 true): 달리기 켜기/끄기
+    bool use = false;           // 상호작용(E): 집라인 잡기 (누르고 있어도 된다)
     double yaw = 0.0;
 };
+
+/// 이번 틱에 집라인에서 일어난 일 (HUD·판정용)
+enum class ZipEvent { None, Attach, Jump, Drop, End, TopExit, Blocked };
 
 struct Player {
     Vec3 pos;  // 발 중앙
@@ -43,6 +47,18 @@ struct Player {
     int wallJumpCount = 0;         // 이번 공중 체공 중 벽점프 횟수
     bool wallJumped = false;       // 이번 틱에 벽점프했는지 (HUD·이펙트용)
 
+    // 집라인
+    int zipline = -1;              // 타고 있는 줄 번호 (CollisionWorld::ziplines), 없으면 -1
+    double zipT = 0.0;             // 줄 위 위치 0(a) ~ 1(b)
+    double zipDir = 1.0;           // +1 = a→b 방향, -1 = b→a
+    double zipSpeed = 0.0;         // 줄을 따라가는 속력
+    double zipCooldown = 0.0;      // > 0 이면 다시 잡을 수 없다
+    bool zipVertical = false;      // 타고 있는 줄이 수직 집라인인가
+    ZipEvent zipEvent = ZipEvent::None;
+    bool crouchHeld = false;       // 웅크리기 키를 누르고 있었는지 (줄에서 "누른 순간" 내리기용)
+
+    bool onZipline() const { return zipline >= 0; }
+
     double height(const MovementConfig& cfg) const { return crouched ? cfg.crouchHeight : cfg.standHeight; }
     Hull hull(const MovementConfig& cfg) const { return {cfg.hullHalfWidth, height(cfg)}; }
     double speed2D() const { return vel.length2D(); }
@@ -59,6 +75,9 @@ void accelerate(Vec3& vel, const Vec3& wishDir, double wishSpeed, double accel, 
 /// 공중 가속: 위와 같지만 더할 수 있는 양을 cap 으로 제한한다.
 /// 진행 방향과 수직으로 입력하면 매 틱 cap 만큼 더해져 속도가 늘어난다 = 에어 스트레이프.
 void airAccelerate(Vec3& vel, const Vec3& wishDir, double wishSpeed, double accel, double cap, double dt);
+
+/// 지금 잡을 수 있는 집라인 번호 (없으면 -1). outT 에는 잡을 위치(0..1)를 넣어 준다. HUD 의 "E 잡기" 안내에도 쓴다.
+int findGrabbableZipline(const Player& p, const CollisionWorld& world, const MovementConfig& cfg, double* outT = nullptr);
 
 /// 플레이어를 한 틱 진행한다.
 /// world 는 충돌 질의만 하므로, 상자 월드든 Unreal 이든 CollisionWorld 를 구현하면 된다.

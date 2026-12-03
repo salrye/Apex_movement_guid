@@ -23,7 +23,8 @@ public:
 	// ---- 입력 ----
 
 	/// 계속 누르고 있는 입력 (매 프레임 갱신). ViewYawDeg 는 Unreal 기준 시선 yaw(도).
-	void SetFrameInput(float Forward, float Right, bool bJumpHeld, bool bCrouchHeld, double ViewYawDeg);
+	/// bUseHeld = 상호작용 키(E): 집라인 잡기
+	void SetFrameInput(float Forward, float Right, bool bJumpHeld, bool bCrouchHeld, double ViewYawDeg, bool bUseHeld = false);
 	/// "누른 순간" 입력: 다음 물리 틱에 한 번 전달된다
 	void PressJump() { bPendingJump = true; }
 	void PressSprintToggle() { bPendingSprintToggle = true; }
@@ -31,6 +32,11 @@ public:
 	void PulseForward() { bPendingForward = true; }
 
 	// ---- 제어 ----
+
+	/// 집라인 설치 (movephys 좌표). BeginPlay 뒤에 호출
+	void SetZiplines(std::vector<movephys::Zipline> Lines);
+	/// 지금 E 를 누르면 잡을 수 있는 줄이 있는가 (HUD 안내용)
+	bool CanGrabZipline() const;
 
 	/// 발 위치(Unreal cm)에서 새로 시작한다
 	void Respawn(const FVector& FeetLocation);
@@ -73,6 +79,7 @@ public:
 private:
 	movephys::MovementConfig Config;
 	TUniquePtr<movephys::Simulation> Sim;
+	std::shared_ptr<class FMovePhysCollisionWorld> CollisionWorld;  // Sim 도 같은 객체를 쓴다
 	double Accumulator = 0.0;
 
 	movephys::Input FrameInput;

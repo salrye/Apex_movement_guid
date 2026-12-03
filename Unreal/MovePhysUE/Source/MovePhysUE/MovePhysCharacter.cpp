@@ -53,6 +53,7 @@ void AMovePhysCharacter::BeginPlay()
 	{
 		Tracker.onTick(P, In, SimTime, Movement->GetConfig());
 	};
+	Movement->SetZiplines(AMovePhysTestMap::Shared().ziplines);
 	LoadSettings();
 	RespawnAt(0);
 
@@ -87,7 +88,7 @@ void AMovePhysCharacter::LogPressedKeys(APlayerController* PC)
 	};
 	static const FLogged Keys[] = {
 		{EKeys::W, "W"}, {EKeys::A, "A"}, {EKeys::S, "S"}, {EKeys::D, "D"},
-		{EKeys::LeftShift, "Shift"}, {EKeys::LeftControl, "Ctrl"}, {EKeys::SpaceBar, "Space"},
+		{EKeys::LeftShift, "Shift"}, {EKeys::LeftControl, "Ctrl"}, {EKeys::SpaceBar, "Space"}, {EKeys::E, "E"},
 		{EKeys::MouseScrollUp, "Wheel up"}, {EKeys::MouseScrollDown, "Wheel dn"},
 	};
 	for (const FLogged& K : Keys)
@@ -288,7 +289,7 @@ void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 	{
 		RespawnAt(SpawnIndex);
 	}
-	// 구역 선택: 1~6 = 가이드맵, 7~9·0 = 테스트 구역, [ / ] = 이전 / 다음 구역 (전체 순환)
+	// 구역 선택: 1~8 = 가이드맵, 9·0 = 테스트 구역, [ / ] = 이전 / 다음 구역 (전체 순환)
 	const FKey AreaKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
 	                         EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero};
 	for (int32 i = 0; i < UE_ARRAY_COUNT(AreaKeys); ++i)
@@ -329,7 +330,7 @@ void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 	const float Forward = (PC->IsInputKeyDown(EKeys::W) ? 1.0f : 0.0f) - (PC->IsInputKeyDown(EKeys::S) ? 1.0f : 0.0f);
 	const float Right = (PC->IsInputKeyDown(EKeys::D) ? 1.0f : 0.0f) - (PC->IsInputKeyDown(EKeys::A) ? 1.0f : 0.0f);
 	Movement->SetFrameInput(Forward, Right, PC->IsInputKeyDown(EKeys::SpaceBar), PC->IsInputKeyDown(EKeys::LeftControl),
-	                        ViewYaw);
+	                        ViewYaw, PC->IsInputKeyDown(EKeys::E));
 }
 
 void AMovePhysCharacter::UpdateCamera()
@@ -381,7 +382,9 @@ void AMovePhysCharacter::Tick(float DeltaSeconds)
 			const double H = P->height(Cfg) * MovePhysUnits::UnitToCm;
 			const double Hw = Cfg.hullHalfWidth * MovePhysUnits::UnitToCm;
 			const FVector Center = GetActorLocation() + FVector(0.0, 0.0, H * 0.5);
-			const FColor Color = P->sliding ? FColor::Orange : (P->onGround ? FColor::White : FColor::Cyan);
+			const FColor Color = P->onZipline() ? FColor::Blue
+			                     : P->sliding   ? FColor::Orange
+			                                    : (P->onGround ? FColor::White : FColor::Cyan);
 			DrawDebugBox(GetWorld(), Center, FVector(Hw, Hw, H * 0.5), Color, false, -1.0f, 0, 1.5f);
 			DrawDebugLine(GetWorld(), Center, Center + MovePhysUnits::ToUnreal(P->vel) * 0.25, FColor::Red, false, -1.0f, 0, 2.0f);
 		}
