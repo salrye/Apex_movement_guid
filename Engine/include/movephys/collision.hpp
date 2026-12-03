@@ -1,14 +1,22 @@
-// AABB(축 정렬 박스) 충돌. 월드는 움직이지 않는 박스들의 목록이다.
-// 방식: 축 분리 이동 (x → y → z 순서로 한 축씩 움직이고, 겹치면 표면까지 밀어낸다).
-// 단순하고 안정적이지만 경사로/계단 오르기는 아직 지원하지 않는다.
+// 충돌 인터페이스.
+//
+// 엔진이 월드에 묻는 질문은 단 하나다:
+//   "이 크기의 박스를 start → end 로 밀면 어디서 막히고, 막힌 면은 어느 방향을 보나?"
+// Quake/Source 의 trace, Unreal 의 Sweep(SweepSingleByChannel)과 같은 개념이다.
+// 다른 엔진에 붙일 때는 CollisionWorld::trace 하나만 구현하면 된다.
 #pragma once
 
-#include <optional>
-#include <span>
+#include <vector>
 
 #include "movephys/vec3.hpp"
 
 namespace movephys {
+
+/// 플레이어 충돌 박스 크기. 위치(발 중앙) 기준으로 x, y 는 ±halfWidth, z 는 0 ~ height.
+struct Hull {
+    double halfWidth = 16.0;
+    double height = 72.0;
+};
 
 struct AABB {
     Vec3 min;
@@ -26,18 +34,43 @@ struct AABB {
     }
 };
 
-using Solids = std::span<const AABB>;
+AABB playerBox(const Vec3& feet, const Hull& hull);
 
-/// 플레이어 위치는 "발 중앙" 기준이다.
-AABB playerBox(const Vec3& feet, double halfWidth, double height);
+/// trace 결과 (Quake 의 trace_t, Unreal 의 FHitResult 에 해당)
+struct TraceResult {
+    double fraction = 1.0;    // 0..1: start→end 중 막히기 전까지 이동한 비율
+    Vec3 endPos;              // 실제로 도달한 위치 (막혔다면 표면 바로 앞)
+    Vec3 normal;              // 부딪힌 면의 바깥쪽 법선 (hit 일 때만 의미 있음)
+    bool hit = false;
+    bool startSolid = false;  // 시작 위치가 이미 벽 속에 있음
+};
 
-bool overlapsAny(Solids solids, const AABB& box);
+/// 표면에서 띄워 두는 간격(u). 부동소수 오차로 벽 속에 박히는 것을 막는다.
+inline constexpr double kCollisionSkin = 0.01;
 
-/// 한 축(0=x,1=y,2=z)으로 delta 만큼 이동하고, 겹치면 가장 가까운 표면으로 되돌린다.
-/// @return 무언가에 부딪혔으면 true
-bool moveAxis(Solids solids, Vec3& feet, int axis, double delta, double halfWidth, double height);
+class CollisionWorld {
+public:
+    virtual ~CollisionWorld() = default;
 
-/// 발 바로 아래 depth 이내에 바닥이 있으면 그 바닥 윗면의 높이를 돌려준다.
-std::optional<double> findGround(Solids solids, const Vec3& feet, double halfWidth, double depth = 0.25);
+    /// hull 박스를 start 에서 end 로 밀어 본다. start == end 이면 "그 자리에 놓을 수 있나" 검사가 된다.
+    virtual TraceResult trace(const Vec3& start, const Vec3& end, const Hull& hull) const = 0;
+
+    /// 이 위치에 박스를 놓을 수 있는가 (벽 속이 아닌가)
+    bool isFree(const Vec3& feet, const Hull& hull) const { return !trace(feet, feet, hull).startSolid; }
+};
+
+/// 축 정렬 상자들로 이루어진 월드. 테스트와 raylib 샌드박스에서 쓴다.
+class BoxWorld final : public CollisionWorld {
+public:
+    BoxWorld() = default;
+    explicit BoxWorld(std::vector<AABB> solids) : solids_(std::move(solids)) {}
+
+    TraceResult trace(const Vec3& start, const Vec3& end, const Hull& hull) const override;
+
+    const std::vector<AABB>& solids() const { return solids_; }
+
+private:
+    std::vector<AABB> solids_;
+};
 
 }  // namespace movephys

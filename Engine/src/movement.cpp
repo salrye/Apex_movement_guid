@@ -48,9 +48,142 @@ void airAccelerate(Vec3& vel, const Vec3& wishDir, double wishSpeed, double acce
 
 namespace {
 
-void updateCrouch(Player& p, bool wantCrouch, Solids solids, const MovementConfig& cfg) {
+constexpr int kMaxBumps = 4;        // 한 틱에 면에 부딪혀 방향을 꺾는 최대 횟수
+constexpr int kMaxClipPlanes = 5;
+constexpr double kGroundProbe = 0.25; // 공중에서 착지를 판정할 때 발 아래로 검사하는 거리
+
+/// 속도에서 면을 향하는 성분을 제거한다 → 면을 따라 미끄러지는 속도
+Vec3 clipVelocity(const Vec3& v, const Vec3& normal) { return v - normal * v.dot(normal); }
+
+/// 부딪힌 면이 벽(충분히 가파른 면)이면 벽점프용으로 기억해 둔다
+void recordWallContact(Player& p, const Vec3& normal, const MovementConfig& cfg) {
+    if (std::abs(normal.z) > cfg.wallMaxNormalZ) return;  // 바닥·천장·완만한 경사는 벽이 아니다
+    const Vec3 flat = Vec3{normal.x, normal.y, 0.0}.normalized();
+    if (flat.length() < 0.5) return;
+    p.wallNormal = flat;
+    p.wallContactTimer = cfg.wallJumpGraceTime;
+}
+
+/// Quake 식 "미끄러지며 이동": 막히면 그 면을 따라 남은 시간만큼 계속 움직인다.
+/// 두 면 사이(구석)에 끼면 두 면이 만나는 선을 따라 움직이고, 세 면 이상이면 멈춘다.
+/// @return 무언가에 부딪혔으면 true
+bool slideMove(Player& p, const CollisionWorld& world, const Hull& hull, const MovementConfig& cfg, double dt) {
+    Vec3 planes[kMaxClipPlanes];
+    int numPlanes = 0;
+    const Vec3 primalVel = p.vel;
+    Vec3 originalVel = p.vel;
+    double timeLeft = dt;
+    bool blocked = false;
+
+    for (int bump = 0; bump < kMaxBumps; ++bump) {
+        if (p.vel.dot(p.vel) < 1e-12) break;
+
+        const TraceResult tr = world.trace(p.pos, p.pos + p.vel * timeLeft, hull);
+        if (tr.startSolid) {  // 벽 속에 끼임: 움직이지 않는다
+            p.vel = {};
+            return true;
+        }
+        if (tr.fraction > 0.0) {
+            p.pos = tr.endPos;
+            originalVel = p.vel;
+            numPlanes = 0;
+        }
+        if (!tr.hit) break;
+
+        blocked = true;
+        timeLeft -= timeLeft * tr.fraction;
+        if (numPlanes >= kMaxClipPlanes) {
+            p.vel = {};
+            break;
+        }
+        planes[numPlanes++] = tr.normal;
+        recordWallContact(p, tr.normal, cfg);
+
+        // 지금까지 부딪힌 모든 면과 평행한 속도를 찾는다
+        int i = 0;
+        Vec3 newVel;
+        for (; i < numPlanes; ++i) {
+            newVel = clipVelocity(originalVel, planes[i]);
+            int j = 0;
+            for (; j < numPlanes; ++j) {
+                if (j != i && newVel.dot(planes[j]) < 0.0) break;
+            }
+            if (j == numPlanes) break;
+        }
+        if (i != numPlanes) {
+            p.vel = newVel;
+        } else {
+            if (numPlanes != 2) {  // 세 면 이상의 구석: 정지
+                p.vel = {};
+                break;
+            }
+            const Vec3 crease = planes[0].cross(planes[1]).normalized();  // 두 면이 만나는 선
+            p.vel = crease * crease.dot(p.vel);
+        }
+        // 처음 방향과 반대로 튕겨 나가지 않게 한다
+        if (p.vel.dot(primalVel) <= 0.0) {
+            p.vel = {};
+            break;
+        }
+    }
+    return blocked;
+}
+
+/// 지상 이동: 그냥 미끄러지며 이동한 결과와, "계단 높이만큼 올라가서 → 이동 → 내려오기" 결과 중
+/// 더 멀리 간 쪽을 고른다 (Quake 2 의 StepSlideMove). 계단·낮은 턱을 걸어서 오르는 원리.
+void stepSlideMove(Player& p, const CollisionWorld& world, const Hull& hull, const MovementConfig& cfg, double dt) {
+    const Vec3 startPos = p.pos;
+    const Vec3 startVel = p.vel;
+
+    const bool blocked = slideMove(p, world, hull, cfg, dt);
+    if (!blocked || cfg.stepHeight <= 0.0) return;  // 막힌 적이 없으면 계단 시도할 필요 없음
+
+    const Vec3 downPos = p.pos;
+    const Vec3 downVel = p.vel;
+
+    // 위로 (천장에 막히면 거기까지만)
+    const TraceResult up = world.trace(startPos, startPos + Vec3{0, 0, cfg.stepHeight}, hull);
+    if (up.startSolid) return;
+    p.pos = up.endPos;
+    p.vel = startVel;
+    slideMove(p, world, hull, cfg, dt);
+
+    // 다시 아래로: 올라간 만큼 내려오면서 디딜 곳을 찾는다
+    const double raised = up.endPos.z - startPos.z;
+    const TraceResult down = world.trace(p.pos, p.pos - Vec3{0, 0, raised}, hull);
+    const bool landed = !down.startSolid && down.hit && down.normal.z >= cfg.walkableNormalZ;
+    if (!down.startSolid) p.pos = down.endPos;
+
+    const double downDist = (downPos - startPos).length2D();
+    const double upDist = (p.pos - startPos).length2D();
+    if (!landed || upDist <= downDist + 1e-9) {  // 계단 오르기가 이득이 없으면 원래 결과 사용
+        p.pos = downPos;
+        p.vel = downVel;
+        return;
+    }
+    p.vel.z = downVel.z;
+}
+
+/// 바닥 판정: 발 아래를 trace 해서 "걸을 수 있는 경사"의 면이 있으면 착지시키고 그 면에 붙인다.
+void categorizePosition(Player& p, const CollisionWorld& world, const Hull& hull, const MovementConfig& cfg,
+                        bool wasOnGround) {
+    p.onGround = false;
+    // 위로 빠르게 움직이는 중(점프, 경사로 끝에서 튀어 오름)이면 착지로 보지 않는다
+    if (p.vel.z > cfg.groundLeaveSpeed) return;
+    // 방금까지 지상이었다면 계단 높이만큼 아래까지 찾아서, 계단·내리막에서 붕 뜨지 않게 한다
+    const double depth = wasOnGround ? cfg.stepHeight : kGroundProbe;
+    const TraceResult tr = world.trace(p.pos, p.pos - Vec3{0, 0, depth}, hull);
+    if (!tr.hit || tr.startSolid || tr.normal.z < cfg.walkableNormalZ) return;
+
+    p.pos = tr.endPos;
+    p.groundNormal = tr.normal;
+    p.vel.z = 0.0;
+    p.onGround = true;
+}
+
+void updateCrouch(Player& p, bool wantCrouch, const CollisionWorld& world, const MovementConfig& cfg) {
     const double diff = cfg.standHeight - cfg.crouchHeight;
-    const double hw = cfg.hullHalfWidth;
+    const Hull standing{cfg.hullHalfWidth, cfg.standHeight};
 
     if (wantCrouch) {
         if (p.crouched) return;
@@ -66,40 +199,14 @@ void updateCrouch(Player& p, bool wantCrouch, Solids solids, const MovementConfi
     if (!p.onGround) {
         Vec3 lowered = p.pos;
         lowered.z -= diff;
-        if (!overlapsAny(solids, playerBox(lowered, hw, cfg.standHeight))) {
+        if (world.isFree(lowered, standing)) {
             p.pos = lowered;
             p.crouched = false;
             return;
         }
     }
     // 발 위치 그대로 일어선다. 머리 위가 막혀 있으면 계속 웅크린다.
-    if (!overlapsAny(solids, playerBox(p.pos, hw, cfg.standHeight))) p.crouched = false;
-}
-
-/// 수평(x, y) 이동. 지상에서 턱에 막히면 "올라갔다 → 이동 → 내려오기"로 계단을 오른다.
-void moveHorizontal(Player& p, const Vec3& delta, Solids solids, const MovementConfig& cfg, double h) {
-    const double hw = cfg.hullHalfWidth;
-    const Vec3 start = p.pos;
-    bool hitX = moveAxis(solids, p.pos, 0, delta.x, hw, h);
-    bool hitY = moveAxis(solids, p.pos, 1, delta.y, hw, h);
-
-    if ((hitX || hitY) && p.onGround && cfg.stepHeight > 0.0) {
-        Vec3 s = start;
-        moveAxis(solids, s, 2, cfg.stepHeight, hw, h);  // 위로 (천장에 막히면 거기까지만)
-        const double raised = s.z - start.z;
-        const bool stepHitX = moveAxis(solids, s, 0, delta.x, hw, h);
-        const bool stepHitY = moveAxis(solids, s, 1, delta.y, hw, h);
-        const bool landed = moveAxis(solids, s, 2, -raised, hw, h);  // 다시 아래로
-
-        // 무언가 위에 섰고, 그냥 이동했을 때보다 더 멀리 갔을 때만 계단 오르기로 인정
-        if (landed && (s - start).length2D() > (p.pos - start).length2D() + 1e-9) {
-            p.pos = s;
-            hitX = stepHitX;
-            hitY = stepHitY;
-        }
-    }
-    if (hitX) p.vel.x = 0.0;
-    if (hitY) p.vel.y = 0.0;
+    if (world.isFree(p.pos, standing)) p.crouched = false;
 }
 
 void updateSlide(Player& p, const MovementConfig& cfg) {
@@ -121,7 +228,7 @@ void updateSlide(Player& p, const MovementConfig& cfg) {
 
 double wishSpeedFor(const Player& p, const Input& in, const MovementConfig& cfg) {
     if (p.crouched) return cfg.crouchSpeed;
-    if (in.sprint && in.forward > 0.0) return cfg.sprintSpeed;
+    if (p.sprinting && in.forward > 0.0) return cfg.sprintSpeed;
     return cfg.walkSpeed;
 }
 
@@ -131,7 +238,7 @@ double wishSpeedFor(const Player& p, const Input& in, const MovementConfig& cfg)
 // 한 틱
 // ---------------------------------------------------------------------------
 
-void tickPlayer(Player& p, const Input& in, Solids solids, const MovementConfig& cfg, double dt) {
+void tickPlayer(Player& p, const Input& in, const CollisionWorld& world, const MovementConfig& cfg, double dt) {
     p.yaw = in.yaw;
 
     // 1) 입력 → 원하는 이동 방향과 속도
@@ -140,15 +247,19 @@ void tickPlayer(Player& p, const Input& in, Solids solids, const MovementConfig&
                       basis.right * std::clamp(in.right, -1.0, 1.0);
     const double inputAmount = std::min(wish.length(), 1.0);
     const Vec3 wishDir = wish.normalized();
-    const double wishSpeed = wishSpeedFor(p, in, cfg) * inputAmount;
 
     // 2) 점프 입력: 누른 순간만 인정하고 잠깐 기억해 둔다 (버퍼)
     const bool jumpPressed = in.jump && !p.jumpHeld;
     p.jumpHeld = in.jump;
     if (jumpPressed) p.jumpBuffer = cfg.jumpBufferTime;
 
-    // 3) 웅크리기 / 슬라이드
-    updateCrouch(p, in.crouch, solids, cfg);
+    // 달리기 토글: 누를 때마다 켜기/끄기. 앞으로 가지 않으면 꺼진다.
+    if (in.sprintToggle) p.sprinting = !p.sprinting;
+    if (in.forward <= 0.0) p.sprinting = false;
+
+    // 3) 웅크리기 / 슬라이드. 웅크리면 달리기는 끊긴다 (슬라이드는 속도로 판정하므로 그대로 나간다)
+    updateCrouch(p, in.crouch, world, cfg);
+    if (p.crouched) p.sprinting = false;
     updateSlide(p, cfg);
 
     // 4) 점프. 착지한 바로 그 틱에 점프하면 마찰을 한 번도 받지 않는다 → 버니합
@@ -158,10 +269,34 @@ void tickPlayer(Player& p, const Input& in, Solids solids, const MovementConfig&
         p.onGround = false;
         p.sliding = false;  // 슬라이드 점프: 슬라이드 속도를 그대로 들고 공중으로
         p.jumpBuffer = 0.0;
+        p.sprinting = false;  // 점프하면 달리기 토글은 끊긴다
         jumpedThisTick = true;
     }
 
-    // 5) 마찰 + 가속
+    // 4-1) 벽점프 (월 바운스): 공중에서 최근 벽에 닿았고 점프 입력이 있으면 벽을 차고 튕겨 나간다.
+    //      벽을 향하던 속도는 버리고, 벽을 따라가던 속도는 유지한 채 바깥·위쪽 속도를 더한다.
+    p.wallJumped = false;
+    if (!p.onGround && p.jumpBuffer > 0.0 && p.wallContactTimer > 0.0 && p.wallJumpTimer <= 0.0 &&
+        p.wallJumpCount < cfg.maxWallJumps) {
+        const Vec3& n = p.wallNormal;
+        const double into = p.vel.x * n.x + p.vel.y * n.y;  // < 0 이면 벽 쪽으로 가는 중
+        if (into < 0.0) {
+            p.vel.x -= n.x * into;
+            p.vel.y -= n.y * into;
+        }
+        p.vel.x += n.x * cfg.wallJumpPush;
+        p.vel.y += n.y * cfg.wallJumpPush;
+        p.vel.z = std::max(p.vel.z, cfg.wallJumpSpeed);
+        p.jumpBuffer = 0.0;
+        p.wallContactTimer = 0.0;  // 같은 접촉으로 두 번 튕기지 않게
+        p.wallJumpTimer = cfg.wallJumpCooldown;
+        ++p.wallJumpCount;
+        p.sprinting = false;
+        p.wallJumped = true;
+    }
+
+    // 5) 마찰 + 가속 (목표 속도는 위에서 바뀐 웅크림/달리기 상태로 계산)
+    const double wishSpeed = wishSpeedFor(p, in, cfg) * inputAmount;
     if (p.onGround) {
         const double friction = cfg.friction * (p.sliding ? cfg.slideFrictionScale : 1.0);
         applyFriction(p.vel, friction, cfg.stopSpeed, dt);
@@ -170,38 +305,35 @@ void tickPlayer(Player& p, const Input& in, Solids solids, const MovementConfig&
         airAccelerate(p.vel, wishDir, wishSpeed, cfg.airAccel, cfg.airSpeedCap, dt);
     }
 
-    // 6) 중력 (공중일 때만; 지상에서는 바닥에 붙어 있음)
-    if (!p.onGround) p.vel.z -= cfg.gravity * dt;
-
-    // 7) 충돌을 고려한 이동 (축 분리).
-    //    한 번에 박스 반폭의 절반(8u)보다 많이 움직이지 않도록 쪼개서, 빠른 속도에서도 얇은 벽을 뚫지 않는다.
-    const double hw = cfg.hullHalfWidth;
-    const double h = p.height(cfg);
-    const bool wasOnGround = p.onGround;
-    const Vec3 total = p.vel * dt;
-    const double largest = std::max({std::abs(total.x), std::abs(total.y), std::abs(total.z)});
-    const int substeps = std::max(1, static_cast<int>(std::ceil(largest / (hw * 0.5))));
-    const double subDt = dt / substeps;
-    for (int i = 0; i < substeps; ++i) {
-        moveHorizontal(p, p.vel * subDt, solids, cfg, h);
-        if (moveAxis(solids, p.pos, 2, p.vel.z * subDt, hw, h)) p.vel.z = 0.0;
+    // 6) 중력 (공중일 때만). 지상에서는 수직 속도 0 으로 바닥을 따라 움직인다.
+    if (p.onGround) {
+        p.vel.z = 0.0;
+    } else {
+        p.vel.z -= cfg.gravity * dt;
     }
 
-    // 8) 바닥 판정 + 바닥에 딱 붙이기 (위로 솟구치는 중에는 착지로 보지 않음).
-    //    방금까지 지상이었다면 계단 높이만큼 아래까지 찾아서, 계단을 내려갈 때 붕 뜨지 않게 한다.
-    p.onGround = false;
-    if (!jumpedThisTick && p.vel.z <= 0.0) {
-        const double probeDepth = wasOnGround ? cfg.stepHeight : 0.25;
-        if (const auto ground = findGround(solids, p.pos, hw, probeDepth)) {
-            p.pos.z = *ground;
-            p.vel.z = 0.0;
-            p.onGround = true;
-        }
+    // 7) 충돌을 고려한 이동. trace 는 이동 경로 전체를 검사하므로 아무리 빨라도 벽을 뚫지 않는다.
+    const Hull hull = p.hull(cfg);
+    const bool wasOnGround = p.onGround;
+    if (wasOnGround) {
+        stepSlideMove(p, world, hull, cfg, dt);
+    } else {
+        slideMove(p, world, hull, cfg, dt);
+    }
+
+    // 8) 바닥 판정 + 바닥에 붙이기 (점프한 틱은 제외)
+    if (jumpedThisTick) {
+        p.onGround = false;
+    } else {
+        categorizePosition(p, world, hull, cfg, wasOnGround);
     }
     if (!p.onGround) p.sliding = false;
+    if (p.onGround) p.wallJumpCount = 0;  // 착지하면 벽점프 횟수 초기화
 
     // 9) 타이머
     p.jumpBuffer = std::max(0.0, p.jumpBuffer - dt);
+    p.wallContactTimer = std::max(0.0, p.wallContactTimer - dt);
+    p.wallJumpTimer = std::max(0.0, p.wallJumpTimer - dt);
     p.slideBoostTimer = std::max(0.0, p.slideBoostTimer - dt);
 }
 

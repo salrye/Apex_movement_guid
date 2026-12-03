@@ -34,7 +34,7 @@ Input scriptedInput(double t, const Player& p, long tick) {
     Input in;
     if (t < 1.5) {                    // 앞으로 전력질주
         in.forward = 1;
-        in.sprint = true;
+        in.sprintToggle = (tick == 0);  // 처음에 한 번 눌러 달리기 켜기
     } else if (t < 2.0) {             // 웅크려서 슬라이드
         in.crouch = true;
     } else if (t < 5.0) {             // 슬라이드 점프 후 공중에서 스트레이프, 착지마다 다시 점프

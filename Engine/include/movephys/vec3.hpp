@@ -23,6 +23,9 @@ struct Vec3 {
     Vec3& operator+=(const Vec3& o) { x += o.x; y += o.y; z += o.z; return *this; }
 
     constexpr double dot(const Vec3& o) const { return x * o.x + y * o.y + z * o.z; }
+    constexpr Vec3 cross(const Vec3& o) const {
+        return {y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x};
+    }
     double length() const { return std::sqrt(dot(*this)); }
     /// 수평 속도 (속도 표시와 마찰 계산에 사용)
     double length2D() const { return std::hypot(x, y); }

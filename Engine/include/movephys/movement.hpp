@@ -15,7 +15,7 @@ struct Input {
     double right = 0.0;
     bool jump = false;
     bool crouch = false;
-    bool sprint = false;
+    bool sprintToggle = false;  // 달리기 키를 "누른 순간"(한 틱만 true): 달리기 켜기/끄기
     double yaw = 0.0;
 };
 
@@ -27,12 +27,24 @@ struct Player {
     bool onGround = false;
     bool crouched = false;
     bool sliding = false;
+    /// 달리기 토글 상태. 점프·웅크리기(슬라이드)·전진 입력 중단 시 자동으로 꺼진다.
+    bool sprinting = false;
 
     double slideBoostTimer = 0.0;  // 0 이 되면 슬라이드 부스트 사용 가능
     double jumpBuffer = 0.0;       // > 0 이면 "점프 입력 대기 중"
     bool jumpHeld = false;         // 점프 키를 누르고 있는지 (누른 순간 판정용)
 
+    Vec3 groundNormal{0, 0, 1};    // 서 있는 바닥 면의 법선 (onGround 일 때 의미 있음)
+
+    // 벽점프
+    Vec3 wallNormal;               // 마지막으로 닿은 벽의 법선 (wallContactTimer > 0 일 때 의미 있음)
+    double wallContactTimer = 0.0; // > 0 이면 "최근에 벽에 닿음" → 벽점프 가능
+    double wallJumpTimer = 0.0;    // 벽점프 쿨다운. 0 이 되면 다시 가능
+    int wallJumpCount = 0;         // 이번 공중 체공 중 벽점프 횟수
+    bool wallJumped = false;       // 이번 틱에 벽점프했는지 (HUD·이펙트용)
+
     double height(const MovementConfig& cfg) const { return crouched ? cfg.crouchHeight : cfg.standHeight; }
+    Hull hull(const MovementConfig& cfg) const { return {cfg.hullHalfWidth, height(cfg)}; }
     double speed2D() const { return vel.length2D(); }
 };
 
@@ -49,6 +61,7 @@ void accelerate(Vec3& vel, const Vec3& wishDir, double wishSpeed, double accel, 
 void airAccelerate(Vec3& vel, const Vec3& wishDir, double wishSpeed, double accel, double cap, double dt);
 
 /// 플레이어를 한 틱 진행한다.
-void tickPlayer(Player& p, const Input& input, Solids solids, const MovementConfig& cfg, double dt);
+/// world 는 충돌 질의만 하므로, 상자 월드든 Unreal 이든 CollisionWorld 를 구현하면 된다.
+void tickPlayer(Player& p, const Input& input, const CollisionWorld& world, const MovementConfig& cfg, double dt);
 
 }  // namespace movephys
