@@ -108,33 +108,34 @@ private:
 
 void drawHelp(int x, int y, const game::TestMap& map) {
     static const char* lines[] = {
-        "WASD        move",
-        "Mouse       look",
-        "Shift       sprint toggle on/off",
-        "            (jump / crouch / stop = off)",
-        "Space       jump",
-        "Wheel up    forward (1 tick, tap strafe)",
-        "Wheel down  jump (bhop)",
-        "Ctrl        crouch, slide when fast",
-        "Space@wall  wall jump (in air, touching wall)",
+        "W / Wheel up        forward (wheel = 1 tick)",
+        "S                   back",
+        "A                   left",
+        "D                   right",
+        "Mouse               look",
+        "Shift               sprint (press once = on/off)",
+        "                    (jump / crouch / stop = off)",
+        "Space / Wheel down  jump (wheel = bhop)",
+        "  ...at a wall      wall jump (in air)",
+        "Ctrl                crouch, slide when fast",
         "",
-        "R           respawn here",
-        "P           pause,  N = step 1 tick",
-        "T           slow motion x0.25",
-        "V           1st / 3rd person",
-        "Esc         menu (tick rate / quit)",
-        "F1          hide help",
+        "R                   respawn here",
+        "P                   pause,  N = step 1 tick",
+        "T                   slow motion x0.25",
+        "V                   1st / 3rd person",
+        "Esc                 menu (tick rate / quit)",
+        "F1                  hide help",
         "",
         "Areas:",
     };
     const int lineH = 20;
     const int count = static_cast<int>(std::size(lines)) + static_cast<int>(map.spawns.size());
-    DrawRectangle(x - 10, y - 10, 360, count * lineH + 20, {0, 0, 0, 160});
+    DrawRectangle(x - 10, y - 10, 420, count * lineH + 20, {0, 0, 0, 160});
     int row = 0;
     for (const char* line : lines) DrawText(line, x, y + lineH * row++, 16, RAYWHITE);
     char buf[96];
     for (std::size_t i = 0; i < map.spawns.size(); ++i) {
-        std::snprintf(buf, sizeof buf, "%zu           %s", i + 1, map.spawns[i].name.c_str());
+        std::snprintf(buf, sizeof buf, "%zu                   %s", i + 1, map.spawns[i].name.c_str());
         DrawText(buf, x, y + lineH * row++, 16, SKYBLUE);
     }
 }
