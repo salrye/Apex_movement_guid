@@ -1,0 +1,5 @@
+# CMake 빌드 결과물 (raylib 다운로드 포함)
+build/
+
+# clangd 등 에디터 캐시
+.cache/
