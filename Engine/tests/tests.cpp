@@ -58,13 +58,17 @@ const double DT = CFG.dt();
 
 bool approxEq(double a, double b, double tol) { return std::abs(a - b) <= tol; }
 
+/// 충돌 면에서 띄워 두는 간격(kCollisionSkin) 때문에 위치는 면에서 아주 조금 떨어져 있다
+constexpr double kSurfaceTol = 0.05;
+
 AABB floorBox() { return AABB::fromSize(-5000, -5000, -50, 10000, 10000, 50); }  // 윗면 z=0
 
 /// seconds 동안 틱을 돌린다. inputFn(player, tickIndex) 로 매 틱 입력을 만든다.
 void run(Player& p, const std::vector<AABB>& solids, double seconds,
          const std::function<Input(const Player&, int)>& inputFn = nullptr) {
     const int n = static_cast<int>(std::lround(seconds / DT));
-    for (int i = 0; i < n; ++i) tickPlayer(p, inputFn ? inputFn(p, i) : Input{}, solids, CFG, DT);
+    const BoxWorld world(solids);
+    for (int i = 0; i < n; ++i) tickPlayer(p, inputFn ? inputFn(p, i) : Input{}, world, CFG, DT);
 }
 
 Player grounded(Vec3 pos = {}, Vec3 vel = {}) {
@@ -82,7 +86,7 @@ TEST("공중에서 떨어져 바닥에 착지한다") {
     p.pos = {0, 0, 100};
     run(p, {floorBox()}, 2.0);
     CHECK(p.onGround, "onGround=false");
-    CHECK(p.pos.z == 0.0, "z=%f", p.pos.z);
+    CHECK(approxEq(p.pos.z, 0.0, kSurfaceTol), "z=%f", p.pos.z);
     CHECK(p.vel.z == 0.0, "vel.z=%f", p.vel.z);
 }
 
@@ -97,10 +101,52 @@ TEST("걷기 최고 속도는 walkSpeed 에 수렴하고 넘지 않는다") {
     CHECK(maxSpeed <= CFG.walkSpeed + 1e-6, "max=%f", maxSpeed);
 }
 
-TEST("전력질주는 sprintSpeed 에 도달한다") {
+TEST("달리기 토글: 한 번 누르면 키를 떼도 sprintSpeed 로 달린다") {
     Player p = grounded();
-    run(p, {floorBox()}, 2.0, [](const Player&, int) { return Input{.forward = 1, .sprint = true}; });
+    run(p, {floorBox()}, 2.0, [](const Player&, int i) { return Input{.forward = 1, .sprintToggle = i == 0}; });
+    CHECK(p.sprinting, "sprinting=false");
     CHECK(approxEq(p.speed2D(), CFG.sprintSpeed, 1.0), "speed=%f", p.speed2D());
+}
+
+TEST("달리기 토글: 다시 누르면 꺼지고 걷기 속도로 돌아온다") {
+    Player p = grounded();
+    run(p, {floorBox()}, 1.0, [](const Player&, int i) { return Input{.forward = 1, .sprintToggle = i == 0}; });
+    run(p, {floorBox()}, 1.0, [](const Player&, int i) { return Input{.forward = 1, .sprintToggle = i == 0}; });
+    CHECK(!p.sprinting, "still sprinting");
+    CHECK(approxEq(p.speed2D(), CFG.walkSpeed, 1.0), "speed=%f", p.speed2D());
+}
+
+TEST("달리기 토글: 전진을 멈추면 꺼진다") {
+    Player p = grounded();
+    run(p, {floorBox()}, 0.5, [](const Player&, int i) { return Input{.forward = 1, .sprintToggle = i == 0}; });
+    run(p, {floorBox()}, DT, [](const Player&, int) { return Input{}; });
+    CHECK(!p.sprinting, "still sprinting");
+    run(p, {floorBox()}, 2.0, [](const Player&, int) { return Input{.forward = 1}; });
+    CHECK(approxEq(p.speed2D(), CFG.walkSpeed, 1.0), "다시 걸을 때 speed=%f", p.speed2D());
+}
+
+TEST("달리기 토글: 점프하면 꺼지고, 착지 후에도 다시 누르기 전까지 걷는다") {
+    Player p = grounded();
+    run(p, {floorBox()}, 1.0, [](const Player&, int i) { return Input{.forward = 1, .sprintToggle = i == 0}; });
+    run(p, {floorBox()}, DT, [](const Player&, int) { return Input{.forward = 1, .jump = true}; });
+    CHECK(!p.onGround && !p.sprinting, "onGround=%d sprinting=%d", p.onGround, p.sprinting);
+    run(p, {floorBox()}, 3.0, [](const Player&, int) { return Input{.forward = 1}; });
+    CHECK(p.onGround && approxEq(p.speed2D(), CFG.walkSpeed, 1.0), "speed=%f", p.speed2D());
+}
+
+TEST("달리기 토글: 달리다 앉으면 토글은 꺼지지만 슬라이드는 나간다") {
+    Player p = grounded();
+    run(p, {floorBox()}, 1.0, [](const Player&, int i) { return Input{.forward = 1, .sprintToggle = i == 0}; });
+    run(p, {floorBox()}, DT, [](const Player&, int) { return Input{.forward = 1, .crouch = true}; });
+    CHECK(!p.sprinting, "still sprinting");
+    CHECK(p.sliding && p.speed2D() > CFG.sprintSpeed + 100, "sliding=%d speed=%.1f", p.sliding, p.speed2D());
+}
+
+TEST("달리기 토글 없이(걷기) 앉으면 슬라이드 없이 웅크려 걷는다") {
+    Player p = grounded();
+    run(p, {floorBox()}, 1.0, [](const Player&, int) { return Input{.forward = 1}; });
+    run(p, {floorBox()}, 1.0, [](const Player&, int) { return Input{.forward = 1, .crouch = true}; });
+    CHECK(!p.sliding && approxEq(p.speed2D(), CFG.crouchSpeed, 1.0), "sliding=%d speed=%.1f", p.sliding, p.speed2D());
 }
 
 TEST("입력을 떼면 마찰로 완전히 멈춘다") {
@@ -118,7 +164,7 @@ TEST("점프 최고 높이 = jumpSpeed^2/(2*gravity)") {
     });
     const double expected = CFG.jumpSpeed * CFG.jumpSpeed / (2 * CFG.gravity);
     CHECK(approxEq(peak, expected, 4.0), "peak=%.2f expected=%.2f", peak, expected);
-    CHECK(p.onGround && p.pos.z == 0.0, "z=%f", p.pos.z);
+    CHECK(p.onGround && approxEq(p.pos.z, 0.0, kSurfaceTol), "z=%f", p.pos.z);
 }
 
 TEST("점프 키를 계속 누르고 있으면 한 번만 뛴다") {
@@ -202,7 +248,7 @@ TEST("벽에 막히면 벽 앞에서 멈춘다") {
     const AABB wall = AABB::fromSize(100, -500, 0, 20, 1000, 200);
     Player p = grounded();
     run(p, {floorBox(), wall}, 2.0, [](const Player&, int) { return Input{.forward = 1}; });
-    CHECK(p.pos.x == 100 - CFG.hullHalfWidth, "x=%f", p.pos.x);
+    CHECK(approxEq(p.pos.x, 100 - CFG.hullHalfWidth, kSurfaceTol), "x=%f", p.pos.x);
     CHECK(p.vel.x == 0.0, "vel.x=%f", p.vel.x);
 }
 
@@ -212,7 +258,7 @@ TEST("벽에 비스듬히 부딪히면 벽을 따라 미끄러진다") {
     run(p, {floorBox(), wall}, 2.0, [](const Player&, int) {
         return Input{.forward = 1, .yaw = std::numbers::pi / 4};
     });
-    CHECK(p.pos.x == 100 - CFG.hullHalfWidth, "x=%f", p.pos.x);
+    CHECK(approxEq(p.pos.x, 100 - CFG.hullHalfWidth, kSurfaceTol), "x=%f", p.pos.x);
     CHECK(p.pos.y > 150, "y=%.1f", p.pos.y);
 }
 
@@ -228,7 +274,136 @@ TEST("낮은 단(48u) 위로 점프해서 올라가 정확히 윗면에 선다")
     const AABB block = AABB::fromSize(60, -100, 0, 200, 200, 48);
     Player p = grounded();
     run(p, {floorBox(), block}, 1.5, [](const Player&, int i) { return Input{.forward = 1, .jump = i == 10}; });
-    CHECK(p.onGround && p.pos.z == 48.0, "z=%f onGround=%d", p.pos.z, p.onGround);
+    CHECK(p.onGround && approxEq(p.pos.z, 48.0, kSurfaceTol), "z=%f onGround=%d", p.pos.z, p.onGround);
+}
+
+TEST("틱 속도(60/120/144/200/240Hz)가 달라도 점프 높이·최고 속도·슬라이드 거리가 비슷하다") {
+    struct Result { double peak, sprint, slide; };
+    auto measure = [](double hz) {
+        MovementConfig cfg;
+        cfg.tickRate = hz;
+        const std::vector<AABB> world{floorBox()};
+        Result r{};
+        // 점프 최고 높이
+        Simulation jump(cfg, world, {});
+        while (jump.time() < 1.5) {
+            jump.tick(Input{.jump = jump.tickCount() == 0});
+            r.peak = std::max(r.peak, jump.player().pos.z);
+        }
+        // 달리기 최고 속도 → 앉아서 슬라이드 2초 동안 이동 거리
+        Simulation run(cfg, world, {});
+        bool first = true;
+        while (run.time() < 2.0) { run.tick(Input{.forward = 1, .sprintToggle = first}); first = false; }
+        r.sprint = run.player().speed2D();
+        const double x0 = run.player().pos.x;
+        const double t0 = run.time();
+        while (run.time() < t0 + 2.0) run.tick(Input{.forward = 1, .crouch = true});
+        r.slide = run.player().pos.x - x0;
+        return r;
+    };
+    const Result base = measure(60);
+    for (double hz : {120.0, 144.0, 200.0, 240.0}) {
+        const Result r = measure(hz);
+        CHECK(approxEq(r.peak, base.peak, 2.0), "%gHz peak %.2f vs %.2f", hz, r.peak, base.peak);
+        CHECK(approxEq(r.sprint, base.sprint, 1.0), "%gHz sprint %.1f vs %.1f", hz, r.sprint, base.sprint);
+        CHECK(std::abs(r.slide - base.slide) < base.slide * 0.05, "%gHz slide %.1f vs %.1f", hz, r.slide, base.slide);
+    }
+}
+
+TEST("Simulation: 실행 중 틱 속도를 바꿔도 위치·속도·달리기 상태가 유지된다") {
+    Simulation sim(CFG, {floorBox()}, {});
+    bool first = true;
+    for (int i = 0; i < 60; ++i) { sim.tick(Input{.forward = 1, .sprintToggle = first}); first = false; }
+    const Vec3 pos = sim.player().pos;
+    const double speed = sim.player().speed2D();
+    const double t = sim.time();
+    sim.setTickRate(240);
+    CHECK(sim.config().tickRate == 240.0, "rate=%f", sim.config().tickRate);
+    CHECK(sim.player().pos.x == pos.x && sim.player().speed2D() == speed && sim.player().sprinting, "state changed");
+    sim.tick(Input{.forward = 1});
+    CHECK(approxEq(sim.time(), t + 1.0 / 240.0, 1e-12), "time=%f", sim.time());
+    CHECK(approxEq(sim.player().pos.x - pos.x, speed / 240.0, 0.01), "moved %f", sim.player().pos.x - pos.x);
+}
+
+// ---------------------------------------------------------------------------
+// trace / 충돌 인터페이스
+// ---------------------------------------------------------------------------
+
+TEST("BoxWorld trace: 벽 앞에서 멈추고 법선을 돌려준다") {
+    const BoxWorld world({AABB::fromSize(100, -50, 0, 20, 100, 100)});
+    const Hull hull{16, 72};
+    const TraceResult tr = world.trace({0, 0, 0}, {200, 0, 0}, hull);
+    CHECK(tr.hit && !tr.startSolid, "hit=%d", tr.hit);
+    CHECK(approxEq(tr.endPos.x, 100 - 16, kSurfaceTol) && tr.endPos.x < 100 - 16, "x=%f", tr.endPos.x);
+    CHECK(tr.normal.x == -1.0 && tr.normal.y == 0.0 && tr.normal.z == 0.0, "normal=%f,%f,%f", tr.normal.x, tr.normal.y, tr.normal.z);
+}
+
+TEST("BoxWorld trace: 비켜가면 끝까지 가고, 벽 속에서 시작하면 startSolid") {
+    const BoxWorld world({AABB::fromSize(100, -50, 0, 20, 100, 100)});
+    const Hull hull{16, 72};
+    const TraceResult miss = world.trace({0, 200, 0}, {300, 200, 0}, hull);
+    CHECK(!miss.hit && miss.fraction == 1.0 && miss.endPos.x == 300.0, "hit=%d x=%f", miss.hit, miss.endPos.x);
+    const TraceResult inside = world.trace({110, 0, 10}, {110, 0, 10}, hull);
+    CHECK(inside.startSolid, "startSolid=false");
+}
+
+/// 테스트용 월드: 원점을 지나는 무한한 경사면 하나. 법선 n 쪽이 빈 공간이다.
+class SlopeWorld final : public CollisionWorld {
+public:
+    explicit SlopeWorld(double degrees) {
+        const double r = degrees * std::numbers::pi / 180.0;
+        n_ = {-std::sin(r), 0.0, std::cos(r)};  // +x 쪽으로 올라가는 경사
+    }
+    TraceResult trace(const Vec3& start, const Vec3& end, const Hull& hull) const override {
+        // 박스에서 경사면에 가장 가까운 꼭짓점까지의 거리로 판정 (발 중앙 기준)
+        const double support = -hull.halfWidth * (std::abs(n_.x) + std::abs(n_.y)) + std::min(0.0, n_.z * hull.height);
+        const double d0 = n_.dot(start) + support;
+        const double d1 = n_.dot(end) + support;
+        TraceResult r;
+        if (d0 < -1e-9) {
+            r.hit = r.startSolid = true;
+            r.fraction = 0.0;
+            r.endPos = start;
+            return r;
+        }
+        if (d1 >= 0.0) {
+            r.endPos = end;
+            return r;
+        }
+        r.hit = true;
+        r.fraction = std::max(0.0, (d0 - kCollisionSkin) / (d0 - d1));
+        r.endPos = start + (end - start) * r.fraction;
+        r.normal = n_;
+        return r;
+    }
+
+private:
+    Vec3 n_;
+};
+
+TEST("경사로(30도): 걸어서 올라가고 계속 지상 판정을 유지한다") {
+    const SlopeWorld world(30);
+    Player p;
+    p.pos = {0, 0, 40};
+    for (int i = 0; i < 60; ++i) tickPlayer(p, Input{}, world, CFG, DT);  // 경사면에 착지
+    CHECK(p.onGround, "착지 못 함 z=%f", p.pos.z);
+    const double z0 = p.pos.z;
+    int airborne = 0;
+    for (int i = 0; i < 120; ++i) {
+        tickPlayer(p, Input{.forward = 1, .sprintToggle = i == 0}, world, CFG, DT);
+        if (!p.onGround) ++airborne;
+    }
+    CHECK(airborne == 0, "공중에 뜬 틱=%d", airborne);
+    CHECK(p.pos.z > z0 + 150, "z %.1f -> %.1f", z0, p.pos.z);
+}
+
+TEST("경사로(60도): 너무 가팔라서 서지 못하고 미끄러져 내려간다") {
+    const SlopeWorld world(60);
+    Player p;
+    p.pos = {0, 0, 60};
+    for (int i = 0; i < 120; ++i) tickPlayer(p, Input{}, world, CFG, DT);
+    CHECK(!p.onGround, "가파른 경사에 서 있음");
+    CHECK(p.pos.x < -50, "x=%.1f (아래쪽 -x 로 미끄러져야 함)", p.pos.x);
 }
 
 TEST("Simulation: 프레임 속도와 무관하게 같은 틱 수를 실행한다") {
@@ -255,7 +430,7 @@ std::vector<AABB> stairsWorld() {
 TEST("계단: 걸어서 올라간다 (stepHeight 이하의 턱)") {
     Player p = grounded();
     run(p, stairsWorld(), 2.0, [](const Player&, int) { return Input{.forward = 1}; });
-    CHECK(p.onGround && p.pos.z == 48.0, "z=%f onGround=%d", p.pos.z, p.onGround);
+    CHECK(p.onGround && approxEq(p.pos.z, 48.0, kSurfaceTol), "z=%f onGround=%d", p.pos.z, p.onGround);
     CHECK(p.pos.x > 200, "x=%.1f", p.pos.x);
 }
 
@@ -263,7 +438,7 @@ TEST("계단: stepHeight 보다 높은 턱은 걸어서 못 올라간다") {
     const AABB ledge = AABB::fromSize(60, -200, 0, 400, 400, CFG.stepHeight + 6);
     Player p = grounded();
     run(p, {floorBox(), ledge}, 1.0, [](const Player&, int) { return Input{.forward = 1}; });
-    CHECK(p.pos.z == 0.0 && p.pos.x == 60 - CFG.hullHalfWidth, "x=%f z=%f", p.pos.x, p.pos.z);
+    CHECK(approxEq(p.pos.z, 0.0, kSurfaceTol) && approxEq(p.pos.x, 60 - CFG.hullHalfWidth, kSurfaceTol), "x=%f z=%f", p.pos.x, p.pos.z);
 }
 
 TEST("계단: 내려갈 때 공중에 뜨지 않고 바닥에 붙어 있다") {
@@ -274,14 +449,14 @@ TEST("계단: 내려갈 때 공중에 뜨지 않고 바닥에 붙어 있다") {
         return Input{.forward = 1, .yaw = std::numbers::pi};
     });
     CHECK(airborneTicks == 0, "airborne ticks=%d", airborneTicks);
-    CHECK(p.pos.z == 0.0 && p.pos.x < 0, "x=%.1f z=%f", p.pos.x, p.pos.z);
+    CHECK(approxEq(p.pos.z, 0.0, kSurfaceTol) && p.pos.x < 0, "x=%.1f z=%f", p.pos.x, p.pos.z);
 }
 
 TEST("초고속(6000u/s)에서도 얇은 벽(4u)을 뚫지 않는다") {
     const AABB thin = AABB::fromSize(200, -500, 0, 4, 1000, 200);
     Player p = grounded({}, {6000, 0, 0});  // 한 틱에 100u 이동
     run(p, {floorBox(), thin}, 0.2);
-    CHECK(p.pos.x == 200 - CFG.hullHalfWidth, "x=%f", p.pos.x);
+    CHECK(approxEq(p.pos.x, 200 - CFG.hullHalfWidth, kSurfaceTol), "x=%f", p.pos.x);
 }
 
 TEST("웅크리며 점프하면 다리를 끌어올려 더 높은 턱(70u)을 넘는다") {
@@ -295,8 +470,8 @@ TEST("웅크리며 점프하면 다리를 끌어올려 더 높은 턱(70u)을 �
     };
     const Player normal = tryJump(false);
     const Player crouch = tryJump(true);
-    CHECK(normal.pos.z == 0.0, "일반 점프가 올라감: z=%f", normal.pos.z);
-    CHECK(crouch.onGround && crouch.pos.z == 70.0, "웅크린 점프 실패: z=%f", crouch.pos.z);
+    CHECK(approxEq(normal.pos.z, 0.0, kSurfaceTol), "일반 점프가 올라감: z=%f", normal.pos.z);
+    CHECK(crouch.onGround && approxEq(crouch.pos.z, 70.0, kSurfaceTol), "웅크린 점프 실패: z=%f", crouch.pos.z);
 }
 
 TEST("공중에서 웅크렸다 풀면 다리를 다시 내린다 (머리 높이 유지)") {
@@ -309,6 +484,86 @@ TEST("공중에서 웅크렸다 풀면 다리를 다시 내린다 (머리 높이
     CHECK(!p.crouched, "일어서지 않음");
     // 한 틱 동안 떨어진 거리만큼만 차이 나야 한다
     CHECK(approxEq(headCrouched, headStanding, 1.0), "%.2f vs %.2f", headCrouched, headStanding);
+}
+
+// ---------------------------------------------------------------------------
+// 벽점프 (월 바운스)
+// ---------------------------------------------------------------------------
+
+/// 면이 x=100 인 큰 벽 (+x 쪽이 벽 속). 벽 바깥 법선은 -x.
+AABB bigWall() { return AABB::fromSize(100, -5000, -1000, 50, 10000, 3000); }
+
+/// 공중에서 벽에 붙은 플레이어를 만든다: 벽 쪽으로 한 틱 밀어 접촉을 기록시킨다
+Player airborneAgainstWall(Vec3 vel) {
+    Player p;
+    p.pos = {100 - CFG.hullHalfWidth - 0.2, 0, 500};
+    p.vel = vel;
+    run(p, {bigWall()}, DT);
+    return p;
+}
+
+TEST("벽점프: 벽을 향해 점프한 뒤 벽에 닿아 다시 점프하면 벽 반대로 튕겨 나간다") {
+    Player p = grounded({}, {CFG.walkSpeed, 0, 0});
+    bool wallJumped = false;
+    run(p, {floorBox(), bigWall()}, 0.8, [&](const Player& pl, int i) {
+        const bool atWall = !pl.onGround && pl.wallContactTimer > 0.0 && !wallJumped;
+        if (pl.wallJumped) wallJumped = true;
+        // 벽에 닿기 전까지 W, 벽점프 순간 이후로는 입력 없음
+        return Input{.forward = wallJumped ? 0.0 : 1.0, .jump = i == 0 || atWall};
+    });
+    CHECK(wallJumped, "벽점프가 일어나지 않음");
+    CHECK(p.vel.x < -150, "vel.x=%.1f (벽 반대로 튕겨야 함)", p.vel.x);
+    CHECK(p.pos.x < 100 - CFG.hullHalfWidth - 40, "x=%.1f", p.pos.x);
+}
+
+TEST("벽점프: 벽을 따라가던 속도는 유지하고 바깥·위쪽 속도가 더해진다") {
+    Player p = airborneAgainstWall({100, 300, 0});
+    CHECK(p.wallContactTimer > 0.0, "벽 접촉 기록 안 됨");
+    run(p, {bigWall()}, DT, [](const Player&, int) { return Input{.jump = true}; });
+    CHECK(p.wallJumped && p.wallJumpCount == 1, "wallJumped=%d count=%d", p.wallJumped, p.wallJumpCount);
+    CHECK(approxEq(p.vel.x, -CFG.wallJumpPush, 1.0), "vel.x=%.1f", p.vel.x);
+    CHECK(approxEq(p.vel.y, 300.0, 1.0), "vel.y=%.1f", p.vel.y);
+    CHECK(approxEq(p.vel.z, CFG.wallJumpSpeed - CFG.gravity * DT, 1.0), "vel.z=%.1f", p.vel.z);
+}
+
+TEST("벽점프: 벽이 없으면 공중 점프(더블 점프)는 안 된다") {
+    Player p;
+    p.pos = {0, 0, 500};
+    run(p, {}, DT, [](const Player&, int) { return Input{.jump = true}; });
+    CHECK(!p.wallJumped && p.vel.z < 0.0, "vel.z=%.1f", p.vel.z);
+}
+
+TEST("벽점프: 벽에서 떨어진 직후 유예 시간 안에는 되고, 지나면 안 된다") {
+    auto tryAfter = [](double seconds) {
+        Player p = airborneAgainstWall({50, 0, 0});
+        p.vel = {-100, 0, 0};  // 벽에서 멀어진다
+        run(p, {bigWall()}, seconds);
+        run(p, {bigWall()}, DT, [](const Player&, int) { return Input{.jump = true}; });
+        return p.wallJumped;
+    };
+    CHECK(tryAfter(CFG.wallJumpGraceTime * 0.5), "유예 시간 안인데 실패");
+    CHECK(!tryAfter(CFG.wallJumpGraceTime + 0.05), "유예 시간이 지났는데 성공");
+}
+
+TEST("벽점프: 체공 중 횟수 제한(maxWallJumps), 착지하면 초기화된다") {
+    Player p = airborneAgainstWall({50, 0, 0});
+    p.wallJumpCount = CFG.maxWallJumps;
+    run(p, {bigWall()}, DT, [](const Player&, int) { return Input{.jump = true}; });
+    CHECK(!p.wallJumped, "횟수를 넘었는데 벽점프함");
+
+    Player q;
+    q.pos = {0, 0, 10};
+    q.wallJumpCount = CFG.maxWallJumps;
+    run(q, {floorBox()}, 0.5);
+    CHECK(q.onGround && q.wallJumpCount == 0, "onGround=%d count=%d", q.onGround, q.wallJumpCount);
+}
+
+TEST("벽점프: 바닥(완만한 면)은 벽으로 치지 않는다") {
+    Player p;
+    p.pos = {0, 0, 1};
+    p.vel = {0, 0, -300};
+    run(p, {floorBox()}, DT);
+    CHECK(p.wallContactTimer == 0.0, "바닥을 벽으로 기록함");
 }
 
 }  // namespace

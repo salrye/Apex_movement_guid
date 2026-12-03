@@ -26,6 +26,14 @@ struct MovementConfig {
     double jumpSpeed = 300.0;         // 최고 높이 = jumpSpeed^2 / (2*gravity) = 60u
     double jumpBufferTime = 0.1;      // 착지 직전에 누른 점프를 기억하는 시간(버니합 판정 완화)
 
+    // 벽점프 (월 바운스): 공중에서 벽에 닿은 상태로 점프를 누르면 벽을 차고 튕겨 나간다
+    double wallJumpSpeed = 280.0;     // 벽점프 시 위쪽 속도 (현재 상승 속도가 더 크면 그대로 둔다)
+    double wallJumpPush = 220.0;      // 벽 바깥 방향으로 더하는 수평 속도
+    double wallJumpGraceTime = 0.12;  // 벽에서 막 떨어진 뒤에도 벽점프를 받아주는 시간(초)
+    double wallJumpCooldown = 0.25;   // 연속 벽점프 사이 최소 간격(초)
+    int maxWallJumps = 3;             // 한 번 공중에 떠 있는 동안 가능한 벽점프 횟수 (착지 시 초기화)
+    double wallMaxNormalZ = 0.5;      // 법선 |z| 가 이 값 이하인 면만 벽으로 본다 (약 60도 이상 가파른 면)
+
     // 슬라이드
     double slideStartSpeed = 250.0;   // 이 속도 이상에서 웅크리면 슬라이드
     double slideEndSpeed = 120.0;     // 이 속도 아래로 떨어지면 슬라이드 종료
@@ -40,6 +48,8 @@ struct MovementConfig {
 
     // 지형
     double stepHeight = 18.0;         // 이 높이 이하의 턱/계단은 걸어서 올라가고, 내려갈 때는 바닥에 붙는다
+    double walkableNormalZ = 0.7;     // 바닥 법선의 z 가 이 값 이상이면 서 있을 수 있는 면 (약 45.6도 이하 경사)
+    double groundLeaveSpeed = 180.0;  // 위로 이보다 빠르면 바닥에 붙이지 않는다 (경사로 끝에서 튀어 오르기)
 
     double dt() const { return 1.0 / tickRate; }
 };
