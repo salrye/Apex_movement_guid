@@ -1,0 +1,12 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "MovePhys",
+	"Description": "movephys 무브먼트 물리 엔진(저장소 Engine/)을 Unreal 에 연결한다",
+	"Category": "Gameplay",
+	"CanContainContent": false,
+	"Modules": [
+		{ "Name": "MovePhys", "Type": "Runtime", "LoadingPhase": "Default" }
+	]
+}
