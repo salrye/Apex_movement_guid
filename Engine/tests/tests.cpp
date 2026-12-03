@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "moves.hpp"
 #include "movephys/movement.hpp"
 #include "movephys/simulation.hpp"
 
@@ -564,6 +565,108 @@ TEST("벽점프: 바닥(완만한 면)은 벽으로 치지 않는다") {
     p.vel = {0, 0, -300};
     run(p, {floorBox()}, DT);
     CHECK(p.wallContactTimer == 0.0, "바닥을 벽으로 기록함");
+}
+
+// ---------------------------------------------------------------------------
+// 기술 성공 판정 (game::MoveTracker)
+// ---------------------------------------------------------------------------
+
+/// run() 과 같지만 매 틱 MoveTracker 에 결과를 넣는다
+game::MoveTracker runTracked(Player& p, const std::vector<AABB>& solids, double seconds,
+                             const std::function<Input(const Player&, int)>& inputFn) {
+    game::MoveTracker t;
+    const BoxWorld world(solids);
+    t.onTick(p, Input{}, 0.0, CFG);  // 시작 상태
+    const int n = static_cast<int>(std::lround(seconds / DT));
+    for (int i = 0; i < n; ++i) {
+        const Input in = inputFn(p, i);
+        tickPlayer(p, in, world, CFG, DT);
+        t.onTick(p, in, DT * (i + 1), CFG);
+    }
+    return t;
+}
+
+Player sprinting(double speed = CFG.sprintSpeed) {
+    Player p = grounded({}, {speed, 0, 0});
+    p.sprinting = true;
+    return p;
+}
+
+TEST("판정: 달리다 웅크리면 SLIDE 1회 (점프 슬라이드 아님)") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 0.5, [](const Player&, int) { return Input{.forward = 1, .crouch = true}; });
+    CHECK(t.count(game::Move::Slide) == 1 && t.count(game::Move::JumpSlide) == 0, "slide=%d jumpSlide=%d",
+          t.count(game::Move::Slide), t.count(game::Move::JumpSlide));
+}
+
+TEST("판정: 슬라이드 중 점프하면 SLIDE JUMP") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 0.3, [](const Player&, int i) {
+        return Input{.forward = 1, .jump = i == 10, .crouch = true};
+    });
+    CHECK(t.count(game::Move::SlideJump) == 1, "slideJump=%d", t.count(game::Move::SlideJump));
+    CHECK(t.count(game::Move::BunnyHop) == 0, "bhop=%d", t.count(game::Move::BunnyHop));
+}
+
+TEST("판정: 점프 후 공중에서 웅크린 채 착지하면 JUMP SLIDE") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 1.2, [](const Player&, int i) {
+        return Input{.forward = 1, .jump = i == 0, .crouch = i >= 10};
+    });
+    CHECK(t.count(game::Move::JumpSlide) == 1 && t.count(game::Move::Slide) == 0, "jumpSlide=%d slide=%d",
+          t.count(game::Move::JumpSlide), t.count(game::Move::Slide));
+}
+
+TEST("판정: 착지 순간마다 점프하면 BHOP 이 연속으로 쌓인다") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 3.0, [](const Player&, int i) { return Input{.jump = i % 2 == 0}; });
+    CHECK(t.count(game::Move::BunnyHop) >= 2, "bhop=%d", t.count(game::Move::BunnyHop));
+    CHECK(t.bhopChain() >= 2, "chain=%d", t.bhopChain());
+}
+
+TEST("판정: 땅에서 잠깐 멈췄다 점프하면 BHOP 이 아니다") {
+    Player p = grounded();
+    const auto t = runTracked(p, {floorBox()}, 3.0, [](const Player&, int i) { return Input{.jump = i % 60 == 0}; });
+    CHECK(t.count(game::Move::BunnyHop) == 0, "bhop=%d", t.count(game::Move::BunnyHop));
+}
+
+TEST("판정: 공중에서 A/D + 시선 회전으로 빨라지면 AIR STRAFE") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 1.0, [](const Player& pl, int i) {
+        // 시선을 속도 방향에 맞춰 돌리면 D(오른쪽)가 항상 진행 방향에 수직 → 매 틱 가속
+        return Input{.right = i == 0 ? 0.0 : 1.0, .jump = i == 0, .yaw = std::atan2(pl.vel.y, pl.vel.x)};
+    });
+    CHECK(t.count(game::Move::AirStrafe) == 1, "airStrafe=%d", t.count(game::Move::AirStrafe));
+}
+
+TEST("판정: 그냥 점프만 하면 AIR STRAFE 가 아니다") {
+    Player p = sprinting();
+    const auto t = runTracked(p, {floorBox()}, 1.0, [](const Player&, int i) { return Input{.forward = 1, .jump = i == 0}; });
+    CHECK(t.count(game::Move::AirStrafe) == 0, "airStrafe=%d", t.count(game::Move::AirStrafe));
+}
+
+TEST("판정: 벽점프하면 WALL BOUNCE") {
+    Player p = grounded({}, {CFG.walkSpeed, 0, 0});
+    bool done = false;
+    const auto t = runTracked(p, {floorBox(), bigWall()}, 0.8, [&](const Player& pl, int i) {
+        const bool atWall = !pl.onGround && pl.wallContactTimer > 0.0 && !done;
+        if (pl.wallJumped) done = true;
+        return Input{.forward = done ? 0.0 : 1.0, .jump = i == 0 || atWall};
+    });
+    CHECK(t.count(game::Move::WallBounce) == 1, "wallBounce=%d", t.count(game::Move::WallBounce));
+    CHECK(!t.events().empty() && t.events().back().move == game::Move::WallBounce, "events=%zu", t.events().size());
+}
+
+TEST("커맨드 목록: 8개 기술, 미구현 2개(탭 스트레이프·슈퍼글라이드) 표시") {
+    const auto& g = game::moveGuides();
+    int notInEngine = 0;
+    for (std::size_t i = 0; i < g.size(); ++i) {
+        CHECK(game::index(g[i].id) == i, "%s 순서가 enum 과 다름", g[i].name);
+        CHECK(!g[i].steps.empty() && g[i].steps[0][0] != '\0', "%s 입력 순서 없음", g[i].name);
+        if (!g[i].inEngine) ++notInEngine;
+    }
+    CHECK(notInEngine == 2 && !g[game::index(game::Move::TapStrafe)].inEngine &&
+              !g[game::index(game::Move::Superglide)].inEngine, "notInEngine=%d", notInEngine);
 }
 
 }  // namespace

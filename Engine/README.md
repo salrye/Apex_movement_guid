@@ -34,8 +34,17 @@ VS Code: 실행 및 디버그(Ctrl+Shift+D) → `Debug: game (graphics)` → F5.
 | P, N | 일시정지, 한 틱씩 진행 |
 | T | 슬로모션 x0.25 |
 | V | 1인칭 / 3인칭 (충돌 박스와 속도 벡터 표시) |
-| Esc | 메뉴 열기/닫기: 계속하기, 물리 틱 속도(60/120/144/200/240Hz), 종료. 메뉴 중에는 물리 정지 |
+| Esc | 메뉴 열기/닫기: 계속하기, 물리 틱 속도(60/120/144/200/240Hz), 마우스 감도, 종료. 메뉴 중에는 물리 정지 |
+
+**마우스 감도**: Esc 메뉴에서 조절한다. Apex 와 같은 공식(마우스 1카운트당 0.022도 x 감도)이라 같은 DPI 면 Apex 감도 숫자를 그대로 넣으면 된다. 기본값 5.0, 범위 0.1~20.
+좌/우 화살표(또는 A/D) = 0.1씩, Shift 를 누른 채면 1.0씩. 마우스로는 −/+ 클릭 또는 숫자 위에서 휠.
+감도와 틱 속도는 실행 파일 옆 `movephys_settings.ini` 에 저장되어 다음 실행 때 그대로 적용된다.
 | F1 | 도움말 숨기기 |
+| F2 | 무빙 커맨드 창: 기술 8개의 입력 순서와 성공 횟수 (↑/↓ 로 선택). 성공하면 SUCCESS! 표시 |
+| F3 | 입력 키 표시 켜기/끄기 (W·A·S·D, 휠 업/다운, Shift 토글 상태, Ctrl, Space, 마우스 좌우 회전) |
+
+화면 왼쪽에는 방금 성공한 기술이 자동으로 뜬다 (SLIDE, SLIDE JUMP, JUMP SLIDE, AIR STRAFE, BHOP xN, WALL BOUNCE).
+판정 규칙은 `game/moves.cpp`, 테스트는 `tests/tests.cpp` 의 "판정:" 항목.
 
 VS Code: CMake Tools 확장이 `CMakePresets.json` 을 자동으로 읽는다.
 하단 상태바에서 preset `debug` 선택 → Build / Run.

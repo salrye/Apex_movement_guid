@@ -1,0 +1,74 @@
+// 무브먼트 기술 안내와 성공 판정.
+//  - moveGuides(): 기술별 입력 순서(이 샌드박스의 키 배치 기준). 커맨드 창에 그대로 보여준다.
+//  - MoveTracker: 매 틱 플레이어 상태 변화를 보고 "방금 슬라이드 점프 성공" 같은 이벤트를 만든다.
+// 렌더링과 무관하므로 테스트에서도 그대로 쓴다.
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <deque>
+#include <string>
+#include <vector>
+
+#include "movephys/movement.hpp"
+
+namespace game {
+
+enum class Move { Slide, SlideJump, JumpSlide, AirStrafe, BunnyHop, WallBounce, TapStrafe, Superglide };
+inline constexpr std::size_t kMoveCount = 8;
+
+inline std::size_t index(Move m) { return static_cast<std::size_t>(m); }
+
+struct MoveGuide {
+    Move id;
+    const char* name;
+    bool inEngine;                    // 엔진이 이 기술을 재현하는가 (false 면 안내만)
+    std::vector<const char*> steps;   // 입력 순서
+    const char* tip;
+};
+
+/// 기술 목록 (Research/mechanics/무브먼트내용.txt 순서)
+const std::array<MoveGuide, kMoveCount>& moveGuides();
+
+struct MoveEvent {
+    Move move;
+    std::string text;  // 예: "SLIDE JUMP  412 u/s"
+    double time;       // 시뮬레이션 시간(초)
+};
+
+class MoveTracker {
+public:
+    MoveTracker() { reset(); }
+    void reset();
+
+    /// 물리 한 틱이 끝난 뒤 호출한다. in 은 그 틱에 들어간 입력.
+    void onTick(const movephys::Player& p, const movephys::Input& in, double time,
+                const movephys::MovementConfig& cfg);
+
+    /// 최근 이벤트 (오래된 것부터, 최대 kMaxEvents 개)
+    const std::deque<MoveEvent>& events() const { return events_; }
+    int count(Move m) const { return counts_[index(m)]; }
+    /// 마지막 성공 시각. 한 번도 없으면 음수
+    double lastTime(Move m) const { return lastTime_[index(m)]; }
+    int bhopChain() const { return bhopChain_; }
+
+    static constexpr std::size_t kMaxEvents = 6;
+    /// 착지했을 때 이 이상 빨라졌으면 에어 스트레이프 성공으로 본다 (u/s)
+    static constexpr double kStrafeMinGain = 15.0;
+
+private:
+    void push(Move m, std::string text, double time);
+
+    movephys::Player prev_;
+    bool hasPrev_ = false;
+    int groundTicks_ = 0;           // 연속으로 지상에 있던 틱 수 (직전 틱 기준)
+    double takeoffSpeed_ = 0.0;     // 이번 체공을 시작할 때의 수평 속도
+    bool strafed_ = false;          // 이번 체공 중 A/D 입력이 있었나
+    bool wallJumpedInAir_ = false;  // 이번 체공 중 벽점프를 했나 (속도 증가가 스트레이프 때문이 아님)
+    int bhopChain_ = 0;
+    std::array<int, kMoveCount> counts_{};
+    std::array<double, kMoveCount> lastTime_{};
+    std::deque<MoveEvent> events_;
+};
+
+}  // namespace game
