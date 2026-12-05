@@ -38,6 +38,9 @@ public:
 	/// 지금 E 를 누르면 잡을 수 있는 줄이 있는가 (HUD 안내용)
 	bool CanGrabZipline() const;
 
+	/// 넓은 평지에서 물리 한 틱 (게임 모듈이 엔진 함수를 직접 링크하지 않고 쓸 수 있게: 트레이너 타이밍 측정용)
+	static void TickFlatGround(movephys::Player& P, const movephys::Input& In, const movephys::MovementConfig& Cfg);
+
 	/// 발 위치(Unreal cm)에서 새로 시작한다
 	void Respawn(const FVector& FeetLocation);
 	/// 물리 틱 속도(Hz). 위치·속도는 유지된다

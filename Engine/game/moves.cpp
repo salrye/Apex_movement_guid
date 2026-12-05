@@ -78,12 +78,12 @@ const std::array<MoveGuide, kMoveCount>& moveGuides() {
           "Ctrl ~225u before a pad -> drop",
           "Land on the pad, jump + E to regrab"},
          "You fly forward with rope speed after dropping."},
-        {Move::TapStrafe, "Tap Strafe", false,
+        {Move::TapStrafe, "Tap Strafe", true,
          {"Slide jump",
-          "In air: hold A/D, turn mouse that way",
-          "Spam Wheel up (forward taps)",
-          "Watch the direction change"},
-         "NOT in the engine yet: wheel up only taps W for 1 tick."},
+          "In air: release W, hold A (or D)",
+          "Turn mouse the same way",
+          "Spam Wheel up: each tap turns you up to 20 deg"},
+         "Holding W does nothing: only NEW forward presses turn you. 40+ deg in one airtime = success."},
         {Move::Superglide, "Superglide", false,
          {"Mantle onto a ledge",
           "At the top: Space + Ctrl together",
@@ -100,6 +100,8 @@ void MoveTracker::reset() {
     takeoffSpeed_ = 0.0;
     strafed_ = false;
     wallJumpedInAir_ = false;
+    tapTurn_ = 0.0;
+    tapShown_ = false;
     bhopChain_ = 0;
     counts_.fill(0);
     lastTime_.fill(-1.0);
@@ -140,6 +142,8 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
         takeoffSpeed_ = speed;
         strafed_ = false;
         wallJumpedInAir_ = false;
+        tapTurn_ = 0.0;
+        tapShown_ = false;
         if (p.vel.z > 0.0) {  // 점프 (걸어서 떨어진 것은 제외)
             if (groundTicks_ <= 1) {
                 // 착지한 다음 틱에 바로 점프 = 마찰을 받지 않은 버니합
@@ -163,6 +167,13 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
             wallJumpedInAir_ = true;
             std::snprintf(buf, sizeof buf, "WALL BOUNCE %d/%d  %.0f u/s", p.wallJumpCount, cfg.maxWallJumps, speed);
             push(Move::WallBounce, buf, time);
+        }
+        // 탭 스트레이프: 꺾은 각도를 모아서 기준을 넘으면 한 번 알린다
+        tapTurn_ += p.tapStrafeTurn;
+        if (!tapShown_ && std::abs(tapTurn_) >= kTapStrafeMinTurn) {
+            tapShown_ = true;
+            std::snprintf(buf, sizeof buf, "TAP STRAFE  %.0f deg %s  %.0f u/s", std::abs(tapTurn_), tapTurn_ > 0 ? "left" : "right", speed);
+            push(Move::TapStrafe, buf, time);
         }
     }
 
@@ -200,6 +211,8 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
         takeoffSpeed_ = speed;
         strafed_ = false;
         wallJumpedInAir_ = false;
+        tapTurn_ = 0.0;
+        tapShown_ = false;
     }
 
     // 착지: 공중에서 늘어난 속도 = 에어 스트레이프 (벽점프로 얻은 속도는 제외)

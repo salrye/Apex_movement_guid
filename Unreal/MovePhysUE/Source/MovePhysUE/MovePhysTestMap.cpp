@@ -18,6 +18,14 @@ namespace
 	constexpr double RampAreaY = 2600.0;  // movephys 좌표 (기존 구역과 겹치지 않는 곳)
 	constexpr double RampSpacingU = 300.0;
 
+	// 형태만 보기 (bShapesOnly) 일 때의 회색: 바닥은 어둡게, 벽·턱·경사로는 밝게 해서 구분
+	const FLinearColor FloorGray(0.35f, 0.35f, 0.35f);
+	const FLinearColor SolidGray(0.6f, 0.6f, 0.6f);
+
+	// 격자 재질(MI_BaseGrid_WUV) 의 텍스처 반복 크기 (cm). 엔진 기본값은 16 / 32
+	constexpr float GridOverlaySizeCm = 100.0f;  // 진한 격자 선 무늬 (1m)
+	constexpr float GridDiffuseSizeCm = 200.0f;  // 바탕 무늬 (기본값과 같은 2:1 비율)
+
 	FLinearColor ToLinear(const game::Rgba& C)
 	{
 		return FLinearColor(FColor(C.r, C.g, C.b, C.a));
@@ -33,6 +41,15 @@ AMovePhysTestMap::AMovePhysTestMap()
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Material(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	CubeMesh = Cube.Object;
 	BaseMaterial = Material.Object;
+
+	// 격자 재질: 엔진 내장 월드 좌표 격자 (블록을 늘려도 격자 간격이 일정해서 거리 감 잡기 좋음).
+	// 에디터 전용 콘텐츠라 패키징 빌드에서는 없을 수 있다 → 없으면 BaseMaterial(단색)로 대체
+	if (bShapesOnly && bGrid)
+	{
+		static ConstructorHelpers::FObjectFinder<UMaterialInterface> Grid(
+			TEXT("/Engine/EditorShellMaterials/WorldUVs/MI_BaseGrid_WUV.MI_BaseGrid_WUV"));
+		GridMaterial = Grid.Object;
+	}
 }
 
 void AMovePhysTestMap::AddBlock(const FVector& CenterCm, const FVector& SizeCm, const FRotator& Rotation,
@@ -45,7 +62,16 @@ void AMovePhysTestMap::AddBlock(const FVector& CenterCm, const FVector& SizeCm, 
 	// 기본 큐브는 한 변 100cm, 중심 기준
 	Mesh->SetWorldTransform(FTransform(Rotation, CenterCm, SizeCm / 100.0));
 	Mesh->SetCollisionProfileName(bCollision ? TEXT("BlockAll") : TEXT("NoCollision"));
-	if (BaseMaterial)
+	if (GridMaterial)
+	{
+		UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(GridMaterial, this);
+		Mid->SetVectorParameterValue(TEXT("BaseColor"), Color);
+		// 격자 한 칸 크기 (cm, 월드 좌표 기준). 엔진 기본값은 Overlay 16 / Diffuse 32
+		Mid->SetScalarParameterValue(TEXT("Overlay Texture Size"), GridOverlaySizeCm);
+		Mid->SetScalarParameterValue(TEXT("Diffuse Texture Size"), GridDiffuseSizeCm);
+		Mesh->SetMaterial(0, Mid);
+	}
+	else if (BaseMaterial)
 	{
 		UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(BaseMaterial, this);
 		Mid->SetVectorParameterValue(TEXT("Color"), Color);
@@ -61,10 +87,17 @@ void AMovePhysTestMap::Build()
 	// 1) raylib 샌드박스와 같은 블록들 (movephys 좌표의 상자 → Unreal 큐브)
 	for (const game::MapBlock& B : Shared().blocks)
 	{
+		if (bShapesOnly && B.kind == game::BlockKind::Decor)
+		{
+			continue;  // 바닥 색 띠: 충돌 없는 장식이라 형태에는 영향 없음
+		}
 		const movephys::Vec3 Center = (B.box.min + B.box.max) * 0.5;
 		const movephys::Vec3 Size = B.box.max - B.box.min;
 		const FVector SizeCm(Size.x * UnitToCm, Size.y * UnitToCm, Size.z * UnitToCm);
-		AddBlock(ToUnreal(Center), SizeCm, FRotator::ZeroRotator, ToLinear(B.color), B.kind != game::BlockKind::Decor);
+		const FLinearColor Color = !bShapesOnly                       ? ToLinear(B.color)
+		                           : B.kind == game::BlockKind::Floor ? FloorGray
+		                                                              : SolidGray;
+		AddBlock(ToUnreal(Center), SizeCm, FRotator::ZeroRotator, Color, B.kind != game::BlockKind::Decor);
 	}
 
 	// 2) 집라인: 줄 방향으로 늘린 가는 큐브 (충돌 없음, 줄 타기는 엔진이 처리)
@@ -74,7 +107,7 @@ void AMovePhysTestMap::Build()
 		const FVector B = ToUnreal(Z.b);
 		const FVector Dir = (B - A).GetSafeNormal();
 		AddBlock((A + B) * 0.5, FVector((B - A).Size(), 4.0, 4.0), FRotationMatrix::MakeFromX(Dir).Rotator(),
-		         FLinearColor(0.9f, 0.9f, 0.95f), false);
+		         bShapesOnly ? SolidGray : FLinearColor(0.9f, 0.9f, 0.95f), false);
 	}
 
 	// 3) 경사로: 기울인 판. 낮은 쪽 끝의 윗면이 바닥 높이(0)에 오도록 놓는다
@@ -89,7 +122,7 @@ void AMovePhysTestMap::Build()
 		                            HalfL * FMath::Sin(A) - HalfT * FMath::Cos(A)};
 		const FVector SizeCm(RampLengthU * UnitToCm, RampWidthU * UnitToCm, RampThicknessU * UnitToCm);
 		// Unreal 의 양수 pitch = +X 쪽이 올라감
-		AddBlock(ToUnreal(Center), SizeCm, FRotator(RampDegrees[i], 0.0, 0.0), RampColors[i], true);
+		AddBlock(ToUnreal(Center), SizeCm, FRotator(RampDegrees[i], 0.0, 0.0), bShapesOnly ? SolidGray : RampColors[i], true);
 	}
 }
 

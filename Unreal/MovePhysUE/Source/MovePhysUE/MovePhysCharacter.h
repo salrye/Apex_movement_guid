@@ -6,7 +6,8 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
-#include "moves.hpp"  // Engine/game/moves.hpp: 무빙 성공 판정, 입력 기록 (raylib 샌드박스와 공유)
+#include "moves.hpp"    // Engine/game/moves.hpp: 무빙 성공 판정, 입력 기록 (raylib 샌드박스와 공유)
+#include "trainer.hpp"  // Engine/game/trainer.hpp: 커맨드 → 리듬 트레이너
 
 #include "MovePhysCharacter.generated.h"
 
@@ -54,6 +55,19 @@ public:
 	/// 좌우 시선 회전량 (부드럽게 한 값, 마우스 카운트/프레임)
 	double GetMouseTurn() const { return MouseTurn; }
 
+	// ---- 트레이너 (1 커맨드 → 2 리듬 → 3 맵 테스트) ----
+	/// true = 캐릭터 없이 글자만 보이는 트레이너 화면, false = 맵 테스트 (캐릭터 조작)
+	bool IsTrainerMode() const { return bTrainerMode; }
+	/// F3: 왼쪽 위 메뉴(키 안내) 열림
+	bool IsHelpOpen() const { return bHelpOpen; }
+	const game::Trainer& GetTrainer() const { return Trainer; }
+	/// 맵 테스트 중 최근 키 입력 (누름/뗌, 오래된 것부터)
+	const std::vector<game::KeyEvent>& GetKeyEvents() const { return KeyEvents; }
+	/// 지금 위치에서 할 커맨드: 코스 구간 → 그 구간의 커맨드, 가이드맵 → 그 레인의 기술. 없으면 nullptr
+	const game::Combo* GetCurrentCombo() const;
+	/// 마우스를 돌리는 방향: -1 = 왼쪽, +1 = 오른쪽, 0 = 멈춤 (탭 스트레이프 커맨드용)
+	int32 GetMouseDirection() const { return MouseDir; }
+
 private:
 	void HandleKeys(class APlayerController* PC, float DeltaSeconds);
 	void HandleMenuKeys(class APlayerController* PC, float DeltaSeconds);
@@ -71,6 +85,25 @@ private:
 	float MenuRepeatTimer = 0.0f;    // 좌/우를 누르고 있을 때 값이 계속 바뀌도록
 
 	void LogPressedKeys(class APlayerController* PC);
+	/// 이번 프레임에 누르거나 뗀 게임 키
+	void PollKeyEvents(class APlayerController* PC, std::vector<game::KeyEvent>& Out) const;
+	void HandleTrainerKeys(class APlayerController* PC);
+	/// 마우스 좌우 이동 → Mouse L / Mouse R 누름·뗌 이벤트
+	void UpdateMouseDirection(class APlayerController* PC, std::vector<game::KeyEvent>& Out);
+	void EnterTrainer();
+	void RebuildTrainerCombos();
+	void EnterMapTest();
+
+	game::Trainer Trainer;
+	std::vector<game::KeyEvent> KeyEvents;
+	const game::Combo* LastCombo = nullptr;  // 커맨드가 바뀌면 입력 기록을 비운다
+	std::vector<game::KeyEvent> FrameEvents;  // 이번 프레임에 누르거나 뗀 키 (마우스 방향 포함)
+	int32 MouseDir = 0;
+	double MouseLastMoveTime = 0.0;
+	static constexpr double MouseStopDelay = 0.1;  // 이만큼 안 움직이면 "멈춤"
+	bool bTrainerMode = true;
+	bool bHelpOpen = false;
+	static constexpr size_t MaxKeyEvents = 48;
 
 	game::MoveTracker Tracker;
 	game::InputLog InputLog;

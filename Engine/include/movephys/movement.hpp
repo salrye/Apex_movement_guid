@@ -37,6 +37,8 @@ struct Player {
     double slideBoostTimer = 0.0;  // 0 이 되면 슬라이드 부스트 사용 가능
     double jumpBuffer = 0.0;       // > 0 이면 "점프 입력 대기 중"
     bool jumpHeld = false;         // 점프 키를 누르고 있는지 (누른 순간 판정용)
+    bool forwardHeld = false;      // 전진 입력이 있었는지 (탭 스트레이프: 새로 누른 순간 판정용)
+    double tapStrafeTurn = 0.0;    // 이번 틱에 탭 스트레이프로 꺾은 각도(도, + = 왼쪽). HUD·판정용
 
     Vec3 groundNormal{0, 0, 1};    // 서 있는 바닥 면의 법선 (onGround 일 때 의미 있음)
 

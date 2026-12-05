@@ -58,6 +58,12 @@ void UMovePhysMovementComponent::SetFrameInput(float Forward, float Right, bool 
 	bJumpHeld = bInJumpHeld;
 }
 
+void UMovePhysMovementComponent::TickFlatGround(movephys::Player& P, const movephys::Input& In, const movephys::MovementConfig& Cfg)
+{
+	static const movephys::BoxWorld Flat({movephys::AABB::fromSize(-100000, -100000, -50, 200000, 200000, 50)});
+	movephys::tickPlayer(P, In, Flat, Cfg, Cfg.dt());
+}
+
 void UMovePhysMovementComponent::Respawn(const FVector& InFeetLocation)
 {
 	if (!Sim)

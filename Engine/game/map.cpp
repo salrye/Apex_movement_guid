@@ -26,6 +26,16 @@ int TestMap::guideAt(const Vec3& pos) const {
     return -1;
 }
 
+const CourseSection* TestMap::sectionAt(const Vec3& pos) const {
+    for (const CourseSection& s : sections) {
+        const AABB& r = s.region;
+        if (pos.x >= r.min.x && pos.x <= r.max.x && pos.y >= r.min.y && pos.y <= r.max.y && pos.z >= r.min.z && pos.z <= r.max.z) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
 const MapBlock* TestMap::floor() const {
     for (const MapBlock& b : blocks) {
         if (b.kind == BlockKind::Floor) return &b;
@@ -53,6 +63,16 @@ constexpr Rgba kObstacleColor{150, 100, 200, 255};
 constexpr Rgba kLavaColor{110, 25, 25, 255};
 constexpr Rgba kRopePoleColor{200, 200, 210, 255};
 
+// 난이도별 코스: 가이드맵 구역 동쪽 벽(x=kEastX) 너머. 레인 3개 (초급 / 중급 / 상급), 모두 +x 방향
+constexpr double kCourseStartX = kEastX + 64.0 + 140.0;  // 코스 출발점 (cx = 0)
+constexpr double kCourseLen = 7600.0;
+constexpr double kCourseEastX = kCourseStartX + kCourseLen;
+constexpr double kCourseWidth = 1400.0;
+constexpr double kCoursePitch = 1500.0;
+constexpr double kCourseY0 = -2250.0;  // 레인 3개: y -2250 ~ 2150
+constexpr int kCourseCount = 3;
+constexpr double kCourseWallHeight = 420.0;
+
 }  // namespace
 
 TestMap buildTestMap() {
@@ -61,14 +81,15 @@ TestMap buildTestMap() {
     auto decor = [&](AABB box, Rgba c) { m.blocks.push_back({box, c, BlockKind::Decor}); };
 
     // 바닥 (윗면 z=0): 테스트 구역 + 가이드맵 구역
-    m.blocks.push_back({AABB::fromSize(-kHalf, -kHalf, -64, kEastX + kHalf, 2 * kHalf, 64), {40, 44, 52, 255}, BlockKind::Floor});
+    m.blocks.push_back({AABB::fromSize(-kHalf, -kHalf, -64, kCourseEastX + kHalf, 2 * kHalf, 64), {40, 44, 52, 255}, BlockKind::Floor});
 
     // 외곽 벽 (남·북은 가이드맵 구역까지 이어진다)
-    solid(AABB::fromSize(-kHalf - 64, -kHalf - 64, 0, kEastX + kHalf + 128, 64, 512), kWallColor);
-    solid(AABB::fromSize(-kHalf - 64, kHalf, 0, kEastX + kHalf + 128, 64, 512), kWallColor);
+    solid(AABB::fromSize(-kHalf - 64, -kHalf - 64, 0, kCourseEastX + kHalf + 128, 64, 512), kWallColor);
+    solid(AABB::fromSize(-kHalf - 64, kHalf, 0, kCourseEastX + kHalf + 128, 64, 512), kWallColor);
     solid(AABB::fromSize(-kHalf - 64, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);
     solid(AABB::fromSize(kHalf, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);   // 테스트 구역 | 가이드맵 구역
-    solid(AABB::fromSize(kEastX, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);
+    solid(AABB::fromSize(kEastX, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);       // 가이드맵 구역 | 코스 구역
+    solid(AABB::fromSize(kCourseEastX, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);
 
     // =======================================================================
     // 가이드맵: 레인 11개. 모두 +x 방향으로 달린다. 바닥 색 띠 = 그 자리에서 할 입력
@@ -230,6 +251,133 @@ TestMap buildTestMap() {
         addGuide(10, Move::ZipCrouch, "Zip Crouch");
     }
 
+    // =======================================================================
+    // 난이도별 코스 (초급 / 중급 / 상급). 참고 강의의 챕터 구성만 따르고 지형은 상자로 단순화했다.
+    // 구간마다 앞에 도움닫기 바닥이 있고, 막힌 구간도 옆으로 돌아 다음 구간으로 갈 수 있다.
+    //   cx = 코스 출발점 기준 x 거리, cy = 레인 오른쪽 끝(-y 쪽) 기준 거리 (+x 를 볼 때 cy 가 클수록 왼쪽)
+    // =======================================================================
+    {
+        auto courseLo = [](int i) { return kCourseY0 + kCoursePitch * i; };
+        for (int i = 0; i <= kCourseCount; ++i) {
+            solid(AABB::fromSize(kEastX + 64, courseLo(i) - 68, 0, kCourseEastX - kEastX - 64, 32, kCourseWallHeight), kLaneWallColor);
+        }
+        auto box = [&](int i, double cx0, double cx1, double cy0, double cy1, double z0, double z1, Rgba c) {
+            solid(AABB{{kCourseStartX + cx0, courseLo(i) + cy0, z0}, {kCourseStartX + cx1, courseLo(i) + cy1, z1}}, c);
+        };
+        auto paint = [&](int i, double cx0, double cx1, double cy0, double cy1, Rgba c, double z = 0.0) {
+            decor(AABB{{kCourseStartX + cx0, courseLo(i) + cy0, z}, {kCourseStartX + cx1, courseLo(i) + cy1, z + kStripHeight}}, c);
+        };
+        auto addCourse = [&](int i, const char* name) {
+            m.spawns.push_back({name, {kCourseStartX - 60, courseLo(i) + kCourseWidth * 0.5, 0}, 0.0});
+        };
+        constexpr double W = kCourseWidth;
+        auto section = [&](int i, double cx0, double cx1, const char* combo) {
+            m.sections.push_back({AABB{{kCourseStartX + cx0, courseLo(i), -100}, {kCourseStartX + cx1, courseLo(i) + W, 2000}}, combo});
+        };
+
+        // ---- [초급] 슬라이드 → 슬라이드 점프 → 버니합 → 탭 스트레이프 → 벽 점프 ----
+        constexpr int B = 0;
+        paint(B, 0, 700, 40, W - 40, strip::kSprint);  // 슬라이드 터널
+        paint(B, 700, 1000, 40, W - 40, strip::kCrouch);
+        box(B, 1000, 1300, 0, W, kCeilingZ, 140, kObstacleColor);
+        paint(B, 1000, 1300, 40, W - 40, strip::kCrouch);
+        paint(B, 1300, 1450, 40, W - 40, strip::kGoal);
+        paint(B, 1500, 2200, 40, W - 40, strip::kSprint);  // 슬라이드 점프: 허들 + 용암
+        paint(B, 2200, 2300, 40, W - 40, strip::kCrouch);
+        paint(B, 2300, 2380, 40, W - 40, strip::kJump);
+        box(B, 2450, 2490, 0, W, 0, 40, kObstacleColor);
+        paint(B, 2490, 2580, 40, W - 40, kLavaColor);
+        paint(B, 2580, 2800, 40, W - 40, strip::kGoal);
+        paint(B, 2900, 3400, 40, W - 40, strip::kSprint);  // 버니합: 빨간 띠마다 착지 즉시 점프
+        paint(B, 3400, 3600, 40, W - 40, strip::kCrouch);
+        for (int k = 0; k < 6; ++k) paint(B, 3850 + 300.0 * k, 3910 + 300.0 * k, 40, W - 40, strip::kJump);
+        paint(B, 5500, 5700, 40, W - 40, strip::kGoal);
+        // 탭 스트레이프: 오른쪽(cy 0~1000)을 막는 벽. 왼쪽 뒤 금색에 내린다
+        paint(B, 5800, 6300, 40, 900, strip::kSprint);
+        paint(B, 6300, 6400, 40, 900, strip::kCrouch);
+        paint(B, 6400, 6480, 40, 900, strip::kJump);
+        box(B, 6700, 6740, 0, 1000, 0, kCourseWallHeight, kObstacleColor);
+        paint(B, 6740, 7000, 40, 1000, kLavaColor);
+        paint(B, 6740, 7000, 1000, W - 40, strip::kGoal);
+        // 벽 점프 (슬라이드 점프로 벽에 붙어 점프): 코스 끝 벽
+        paint(B, 7000, 7150, 40, W - 40, strip::kCrouch);
+        paint(B, 7150, 7250, 40, W - 40, strip::kGoal);
+        paint(B, 7250, 7330, 40, W - 40, strip::kJump);
+        paint(B, 7350, 7450, 40, W - 40, strip::kWall);
+        box(B, 7450, kCourseLen, 0, W, 0, kCourseWallHeight, strip::kWall);
+        section(B, -200, 1450, "Slide");
+        section(B, 1450, 2850, "Slide Jump");
+        section(B, 2850, 5750, "Bunny Hop");
+        section(B, 5750, 7000, "Tap Strafe");
+        section(B, 7000, kCourseLen, "Wall Bounce");
+        addCourse(B, "Course: Beginner");
+
+        // ---- [중급] 논 슬라이딩 벽 점프 → 180도 벽 점프 → 옆 탭스(90도) → 180도 탭스 ----
+        constexpr int I = 1;
+        // 논 슬라이딩 벽 점프: 오른쪽 벽을 비스듬히 보고 달려 점프 → 벽에 닿으면 점프 → 왼쪽 위 턱(90u)에 올라간다.
+        // 90u 는 그냥 점프(+웅크리기 84u)로는 못 오른다
+        // (턱은 벽 바로 옆에 붙어 있다: 벽 점프는 벽에서 멀어지는 쪽 + 위로 튀므로 그대로 턱 위로 올라간다)
+        paint(I, 0, 450, 40, W - 40, strip::kSprint);
+        paint(I, 450, kIntermediateLedgeX, 40, kIntermediateLedgeY, strip::kJump);
+        box(I, 400, 1700, 0, 40, 0, kCourseWallHeight, strip::kWall);
+        box(I, kIntermediateLedgeX, 1700, kIntermediateLedgeY, 700, 0, kIntermediateLedgeZ, kObstacleColor);
+        paint(I, kIntermediateLedgeX, 1700, kIntermediateLedgeY, 700, strip::kGoal, kIntermediateLedgeZ);
+        // 180도 벽 점프: 오른쪽 절반의 막다른 벽. 슬라이드 없이 점프로 붙어서, 마우스를 180도 돌리며 벽 점프 → 뒤 금색
+        paint(I, 1900, 2500, 40, 600, strip::kSprint);
+        paint(I, 2500, 2700, 40, 600, strip::kGoal);
+        paint(I, 2700, 2780, 40, 600, strip::kJump);
+        paint(I, 2800, 2900, 40, 600, strip::kWall);
+        box(I, 2900, 2960, 0, 600, 0, kCourseWallHeight, strip::kWall);
+        // 옆 탭스(오른쪽 90도): 왼쪽 통로 → 방 → 오른쪽 통로 (S 자 모서리)
+        box(I, 3300, 4800, 0, 1000, 0, kCourseWallHeight, kLaneWallColor);
+        paint(I, 3300, 4300, 1040, W - 40, strip::kSprint);
+        paint(I, 4300, 4400, 1040, W - 40, strip::kCrouch);
+        paint(I, 4400, 4480, 1040, W - 40, strip::kJump);
+        box(I, 5200, 6100, 400, W, 0, kCourseWallHeight, kLaneWallColor);
+        paint(I, 5200, 5800, 40, 360, strip::kGoal);
+        // 180도 탭스(왼쪽): 오른쪽 통로 끝에서 얇은 칸막이 끝을 돌아 왼쪽 통로로 되돌아온다
+        box(I, 6100, 6900, 500, 540, 0, kCourseWallHeight, kLaneWallColor);  // 끝(cx 6900)은 빨간 띠 바로 앞: 뛰자마자 돈다
+        paint(I, 6100, 6700, 40, 460, strip::kSprint);
+        paint(I, 6700, 6800, 40, 460, strip::kCrouch);
+        paint(I, 6800, 6880, 40, 460, strip::kJump);
+        paint(I, 6300, 6900, 580, W - 40, strip::kGoal);
+        section(I, -200, 1800, "Wall Jump (no slide)");
+        section(I, 1800, 3100, "180 Wall Jump");
+        section(I, 3100, 6100, "Side Tap (90)");
+        section(I, 6100, kCourseLen, "180 Tap Strafe");
+        addCourse(I, "Course: Intermediate");
+
+        // ---- [상급] 연속 탭스: 한 번 뛰어서 왼쪽 → 오른쪽 (엇갈린 벽 두 쌍) ----
+        constexpr int A = 2;
+        auto chicane = [&](double cx, double gap, double overlap, bool leftFirst) {
+            // 첫 벽은 한쪽을, 두 번째 벽은 반대쪽을 막는다. 두 벽이 가운데에서 overlap 만큼 겹쳐서 곧장 지나갈 수 없다
+            const double mid = W * 0.5;
+            if (leftFirst) {  // 첫 벽 = 왼쪽, 두 번째 벽 = 오른쪽 → 오른쪽으로 들어가 왼쪽으로 나온다
+                box(A, cx, cx + 40, mid - overlap * 0.5, W, 0, kCourseWallHeight, kObstacleColor);
+                box(A, cx + gap, cx + gap + 40, 0, mid + overlap * 0.5, 0, kCourseWallHeight, kObstacleColor);
+            } else {
+                box(A, cx, cx + 40, 0, mid + overlap * 0.5, 0, kCourseWallHeight, kObstacleColor);
+                box(A, cx + gap, cx + gap + 40, mid - overlap * 0.5, W, 0, kCourseWallHeight, kObstacleColor);
+            }
+        };
+        paint(A, 0, 600, 40, 560, strip::kSprint);
+        paint(A, 600, 700, 40, 560, strip::kCrouch);
+        paint(A, 700, 780, 40, 560, strip::kJump);
+        chicane(900, 500, 100, true);  // 오른쪽으로 들어가 → 왼쪽으로 나온다 (탭 왼쪽 → 오른쪽)
+        paint(A, 1500, 2200, W * 0.5 + 90, W - 40, strip::kGoal);
+        paint(A, 2600, 3200, W * 0.5 + 120, W - 40, strip::kSprint);
+        paint(A, 3200, 3300, W * 0.5 + 120, W - 40, strip::kCrouch);
+        paint(A, 3300, 3380, W * 0.5 + 120, W - 40, strip::kJump);
+        chicane(3500, 420, 160, false);  // 왼쪽으로 들어가 → 오른쪽으로 나온다 (탭 오른쪽 → 왼쪽)
+        paint(A, 4000, 4700, 40, W * 0.5 - 120, strip::kGoal);
+        paint(A, 5000, 5600, 40, W * 0.5 - 160, strip::kSprint);
+        paint(A, 5600, 5700, 40, W * 0.5 - 160, strip::kCrouch);
+        paint(A, 5700, 5780, 40, W * 0.5 - 160, strip::kJump);
+        chicane(5900, 360, 240, true);  // 더 촘촘하게
+        paint(A, 6350, 7000, W * 0.5 + 140, W - 40, strip::kGoal);
+        section(A, -200, kCourseLen, "Chain Tap (L > R)");
+        addCourse(A, "Course: Advanced");
+    }
     // =======================================================================
     // 테스트 구역
     // =======================================================================
