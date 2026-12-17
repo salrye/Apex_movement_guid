@@ -48,6 +48,8 @@ public:
 	const game::InputLog& GetInputLog() const { return InputLog; }
 	/// 지금 서 있는 가이드맵 번호 (가이드맵이 아니면 -1)
 	int32 GetCurrentGuide() const { return CurrentGuide; }
+	/// 레인·코스 끝 지점에 서 있으면 다음 무빙의 스폰 번호, 아니면 -1 (Enter = 그리로 이동, R = 처음부터)
+	int32 GetLaneEndNextSpawn() const { return LaneEndNextSpawn; }
 	/// 입력 기록에 쓰는 실제 경과 시간(초)
 	double GetRealTime() const { return RealTime; }
 	bool IsWheelUpLit() const { return WheelUpFlash > 0.0; }
@@ -108,6 +110,8 @@ private:
 	game::MoveTracker Tracker;
 	game::InputLog InputLog;
 	int32 CurrentGuide = -1;
+	int32 LaneEndNextSpawn = -1;
+	TArray<bool> LaneEndViaPassed;  // 끝 지점마다: 출발 뒤 via 를 지났는가 (월 바운스: 벽까지 갔다 왔는가)
 	double RealTime = 0.0;
 	double WheelUpFlash = 0.0;    // 휠은 "누르고 있는" 상태가 없으므로 굴린 뒤 잠깐 켜 둔다
 	double WheelDownFlash = 0.0;

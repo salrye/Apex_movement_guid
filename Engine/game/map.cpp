@@ -1,5 +1,6 @@
 #include "map.hpp"
 
+#include <cmath>
 #include <numbers>
 
 namespace game {
@@ -195,6 +196,8 @@ TestMap buildTestMap() {
     // 줄과 양 끝 기둥 (기둥은 장식: 충돌 없음)
     auto rope = [&](Vec3 a, Vec3 b) {
         m.ziplines.push_back({a, b});
+        // 수직 줄은 기둥이 줄을 통째로 감싸서 줄 색이 안 보인다 → 기둥 없음 (줄이 바닥부터 서 있다)
+        if (std::abs(a.x - b.x) < 1.0 && std::abs(a.y - b.y) < 1.0) return;
         for (const Vec3& e : {a, b}) decor(AABB{{e.x - 3, e.y - 3, 0}, {e.x + 3, e.y + 3, e.z + 6}}, kRopePoleColor);
     };
 
@@ -222,6 +225,24 @@ TestMap buildTestMap() {
         addGuide(5, Move::ZipSuperJump, "Zipline Superjump");
     }
 
+    // 레인 끝 지점 (금색 띠). 레인 i 의 숫자 키 = quickSpawns[i]
+    auto laneEnd = [&](int i, double lx0, double lx1, double yOff0, double yOff1, double z) {
+        const Lane l = lane(i);
+        LaneEnd e;
+        e.box = AABB{{kLaneStartX + lx0, l.yLo + yOff0, z - 10}, {kLaneStartX + lx1, l.yLo + yOff1, z + 30}};
+        e.quick = i;
+        m.ends.push_back(e);
+    };
+    laneEnd(0, kSecJumpSlide + 1600, kSecJumpSlide + 1800, 40, kLaneWidth - 40, 0);
+    laneEnd(1, 900, 1150, 380, kLaneWidth - 20, 0);  // 에어 스트레이프 왼쪽
+    laneEnd(1, 900, 1150, 20, 220, 0);               // 오른쪽
+    laneEnd(2, 3800, 4000, 40, kLaneWidth - 40, 0);
+    laneEnd(3, 700, 800, 40, kLaneWidth - 40, 0);    // 월 바운스: 벽(보라 띠)까지 갔다가 튕겨 돌아와야 도착
+    m.ends.back().hasVia = true;
+    m.ends.back().via = AABB{{kLaneStartX + 880, lane(3).yLo, -10}, {kLaneStartX + 1000, lane(3).yHi, 2000}};
+    laneEnd(4, 700, 1000, 40, kLaneWidth - 40, 280);
+    laneEnd(5, 1700, 2050, 40, kLaneWidth - 40, 200);
+
     // =======================================================================
     // 난이도별 코스 (초급 / 중급 / 상급). 참고 강의의 챕터 구성만 따르고 지형은 상자로 단순화했다.
     // 구간마다 앞에 도움닫기 바닥이 있고, 막힌 구간도 옆으로 돌아 다음 구간으로 갈 수 있다.
@@ -243,6 +264,17 @@ TestMap buildTestMap() {
             m.quickSpawns.push_back(static_cast<int>(m.spawns.size()) - 1);
         };
         constexpr double W = kCourseWidth;
+        // 코스 끝 지점. 코스 i 의 숫자 키 = quickSpawns[6 + i]
+        auto courseEnd = [&](int i, double cx0, double cx1, double cy0, double cy1) {
+            LaneEnd e;
+            e.box = AABB{{kCourseStartX + cx0, courseLo(i) + cy0, -10}, {kCourseStartX + cx1, courseLo(i) + cy1, 30}};
+            e.quick = 6 + i;
+            m.ends.push_back(e);
+        };
+        auto courseVia = [&](int i, double cx0, double cx1, double cy0, double cy1) {
+            m.ends.back().hasVia = true;
+            m.ends.back().via = AABB{{kCourseStartX + cx0, courseLo(i) + cy0, -10}, {kCourseStartX + cx1, courseLo(i) + cy1, 2000}};
+        };
         auto section = [&](int i, double cx0, double cx1, const char* combo) {
             m.sections.push_back({AABB{{kCourseStartX + cx0, courseLo(i), -100}, {kCourseStartX + cx1, courseLo(i) + W, 2000}}, combo});
         };
@@ -284,6 +316,8 @@ TestMap buildTestMap() {
         section(B, 5750, 7000, "Tap Strafe");
         section(B, 7000, kCourseLen, "Wall Bounce");
         addCourse(B, "Course: Beginner");
+        courseEnd(B, 7150, 7250, 40, W - 40);  // 끝 벽에서 튕겨 돌아온 금색 띠
+        courseVia(B, 7330, 7450, 0, W);
 
         // ---- [중급] 논 슬라이딩 벽 점프 → 180도 벽 점프 → 옆 탭스(90도) → 180도 탭스 ----
         constexpr int I = 1;
@@ -322,6 +356,10 @@ TestMap buildTestMap() {
         section(I, 3100, 6100, "Side Tap (90)");
         section(I, 6100, kCourseLen, "180 Tap Strafe");
         addCourse(I, "Course: Intermediate");
+        courseEnd(I, 6400, 6900, 40, 440);      // 180도 탭스: 오른쪽으로 돌았을 때
+        courseVia(I, 6700, 6900, 560, 840);
+        courseEnd(I, 6400, 6900, 960, W - 40);  // 왼쪽으로 돌았을 때
+        courseVia(I, 6700, 6900, 560, 840);
 
         // ---- [상급] 연속 탭스: 한 번 뛰어서 왼쪽 → 오른쪽 (엇갈린 벽 두 쌍) ----
         constexpr int A = 2;
@@ -353,6 +391,7 @@ TestMap buildTestMap() {
         paint(A, 6350, 7000, W * 0.5 + 140, W - 40, strip::kGoal);
         section(A, -200, kCourseLen, "Chain Tap (L > R)");
         addCourse(A, "Course: Advanced");
+        courseEnd(A, 6350, 7000, W * 0.5 + 140, W - 40);
     }
     // =======================================================================
     // 테스트 구역

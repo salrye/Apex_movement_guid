@@ -755,7 +755,7 @@ TEST("코스: 초급·중급·상급 스폰이 있고 벽 속이 아니다. 커�
         if (i > 0) CHECK(combos[i - 1].tier <= combos[i].tier, "%s 난이도 순서", combos[i].name);
         if (combos[i].course) CHECK(courseSpawn(combos[i].course) != nullptr, "%s course=%s", combos[i].name, combos[i].course);
     }
-    CHECK(tiers[0] == 7 && tiers[1] == 4 && tiers[2] == 1, "tiers %d %d %d", tiers[0], tiers[1], tiers[2]);
+    CHECK(tiers[0] == 9 && tiers[1] == 4 && tiers[2] == 1, "tiers %d %d %d", tiers[0], tiers[1], tiers[2]);
     // 코스 구간 이름은 모두 실제 커맨드 이름이고, 스폰 위치는 첫 구간 안이다
     for (const game::CourseSection& sec : guideMap().sections) {
         bool found = false;
@@ -1227,7 +1227,7 @@ TEST("트레이너: 기준 시간은 물리에서 잰 값이다 (체공 = 2 x �
     CHECK(t.hopLands.size() == 3 && t.hopLands[1] - t.hopLands[0] > t.air, "hops=%zu", t.hopLands.size());
     std::printf("      (reach %.3fs, air %.3fs, hop lands %.3f %.3f %.3f)\n", t.reach, t.air, t.hopLands[0], t.hopLands[1], t.hopLands[2]);
     const auto combos = game::buildCombos(CFG);
-    CHECK(combos.size() == 12, "combos=%zu", combos.size());
+    CHECK(combos.size() == 14, "combos=%zu", combos.size());
     CHECK(game::comboText(comboOf(combos, game::Move::SlideJump)) == "W + Shift  >  Ctrl  >  Space", "text");
     CHECK(game::stepText(comboOf(combos, game::Move::AirStrafe).steps[2]) == "release W + A/D + Mouse L/R", "air strafe text");
 }
@@ -1480,6 +1480,39 @@ TEST("숫자 키: 1~6 = 레인 첫 출발점 (1 = 슬라이드 레인), 7~9 = �
                           "Guide: Wall Bounce",  "Guide: Vertical Zipline",  "Guide: Zipline Superjump",
                           "Course: Beginner",    "Course: Intermediate",     "Course: Advanced"};
     for (std::size_t i = 0; i < 9 && i < m.quickSpawns.size(); ++i) CHECK(name(i) == want[i], "key %zu = %s", i + 1, name(i).c_str());
+}
+
+TEST("끝 지점: 레인 6개 + 코스 3개 모두 있고, 서 있을 수 있는 곳이며, 출발점은 끝 지점 밖이다") {
+    const game::TestMap& m = guideMap();
+    const BoxWorld world(m.solids());
+    const Hull hull{CFG.hullHalfWidth, CFG.standHeight};
+    bool has[9] = {};
+    for (const game::LaneEnd& e : m.ends) {
+        CHECK(e.quick >= 0 && e.quick < 9, "quick=%d", e.quick);
+        has[e.quick] = true;
+        const Vec3 c{(e.box.min.x + e.box.max.x) * 0.5, (e.box.min.y + e.box.max.y) * 0.5, e.box.min.z + 10.5};
+        CHECK(world.isFree(c, hull), "끝 지점 %d 이 벽 속", e.quick + 1);
+        const Vec3 s = m.spawns[static_cast<std::size_t>(m.quickSpawns[static_cast<std::size_t>(e.quick)])].pos;
+        CHECK(!game::inBox(e.box, s), "출발점이 이미 끝 지점 %d 안", e.quick + 1);
+        if (e.hasVia) CHECK(!game::inBox(e.via, s), "출발점이 via 안 (%d)", e.quick + 1);
+    }
+    for (int i = 0; i < 9; ++i) CHECK(has[i], "%d 번 끝 지점 없음", i + 1);
+}
+
+TEST("트레이너: 줄 무빙 커맨드 - 수직 집라인은 W 다음 E, 슈퍼 점프는 잡은 뒤 0.1초 안 점프") {
+    const auto combos = game::buildCombos(CFG, game::measureTimings(CFG));
+    const game::Combo* vz = nullptr;
+    const game::Combo* sj = nullptr;
+    for (const game::Combo& c : combos) {
+        if (c.move == game::Move::VerticalZip) vz = &c;
+        if (c.move == game::Move::ZipSuperJump) sj = &c;
+    }
+    CHECK(vz && sj, "줄 무빙 커맨드 없음");
+    CHECK(vz->steps.back().tokens[0].key == game::Key::E, "수직 집라인 마지막 = E");
+    const game::ComboStep& last = sj->steps.back();
+    CHECK(last.tokens[0].key == game::Key::Space, "슈퍼 점프 마지막 = 점프");
+    const double gap = last.windowEnd() - sj->steps[sj->steps.size() - 2].time;
+    CHECK(gap <= CFG.ziplineSuperJumpWindow + 1e-9, "잡은 뒤 점프 창이 %.3f 초", gap);
 }
 }  // namespace
 

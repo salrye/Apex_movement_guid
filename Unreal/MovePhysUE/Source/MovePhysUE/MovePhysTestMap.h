@@ -44,7 +44,7 @@ public:
 
 private:
 	void AddBlock(const FVector& CenterCm, const FVector& SizeCm, const FRotator& Rotation, const FLinearColor& Color,
-	              bool bCollision);
+	              bool bCollision, bool bPlain = false);  // bPlain = 격자 없이 단색 (집라인 줄처럼 가는 물체)
 
 	UPROPERTY()
 	TObjectPtr<UStaticMesh> CubeMesh;

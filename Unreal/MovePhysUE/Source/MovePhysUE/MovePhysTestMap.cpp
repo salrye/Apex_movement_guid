@@ -55,7 +55,7 @@ AMovePhysTestMap::AMovePhysTestMap()
 }
 
 void AMovePhysTestMap::AddBlock(const FVector& CenterCm, const FVector& SizeCm, const FRotator& Rotation,
-                                const FLinearColor& Color, bool bCollision)
+                                const FLinearColor& Color, bool bCollision, bool bPlain)
 {
 	UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(this);
 	Mesh->SetMobility(EComponentMobility::Movable);
@@ -65,7 +65,7 @@ void AMovePhysTestMap::AddBlock(const FVector& CenterCm, const FVector& SizeCm, 
 	Mesh->SetWorldTransform(FTransform(Rotation, CenterCm, SizeCm / 100.0));
 	Mesh->SetCollisionProfileName(bCollision ? TEXT("BlockAll") : TEXT("NoCollision"));
 	Mesh->SetCastShadow(false);  // 맵 블록은 그림자를 드리우지 않음 (형태만 보기)
-	if (GridMaterial)
+	if (GridMaterial && !(bPlain && BaseMaterial))
 	{
 		UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(GridMaterial, this);
 		Mid->SetVectorParameterValue(TEXT("BaseColor"), Color);
@@ -113,8 +113,9 @@ void AMovePhysTestMap::Build()
 		const FVector A = ToUnreal(Z.a);
 		const FVector B = ToUnreal(Z.b);
 		const FVector Dir = (B - A).GetSafeNormal();
-		AddBlock((A + B) * 0.5, FVector((B - A).Size(), 4.0, 4.0), FRotationMatrix::MakeFromX(Dir).Rotator(),
-		         bShapesOnly ? RopeYellow : FLinearColor(0.9f, 0.9f, 0.95f), false);
+		AddBlock((A + B) * 0.5, FVector((B - A).Size(), 6.0, 6.0), FRotationMatrix::MakeFromX(Dir).Rotator(),
+		         bShapesOnly ? RopeYellow : FLinearColor(0.9f, 0.9f, 0.95f), false,
+		         true);  // 격자 재질은 4~6cm 굵기에서 색이 거의 안 보인다 → 단색
 	}
 
 	// 3) 경사로: 기울인 판. 낮은 쪽 끝의 윗면이 바닥 높이(0)에 오도록 놓는다

@@ -44,6 +44,19 @@ struct CourseSection {
     std::string combo;
 };
 
+/// 점 p 가 상자 b 안 (경계 포함)
+inline bool inBox(const movephys::AABB& b, const movephys::Vec3& p) {
+    return p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z;
+}
+
+/// 레인/코스의 끝 지점: 여기 서면 "처음부터 / 다음 무빙" 안내를 띄운다
+struct LaneEnd {
+    movephys::AABB box;        // 발 위치가 이 안에 있고 땅에 서 있으면 도착
+    bool hasVia = false;       // true = 출발 뒤 via 를 먼저 지나야 도착으로 친다 (예: 벽에 닿고 튕겨 돌아오기)
+    movephys::AABB via{};
+    int quick = 0;             // 이 레인의 quickSpawns 번호 (다음 무빙 = quick + 1)
+};
+
 /// 바닥 색 띠의 의미 (가이드맵 공통)
 namespace strip {
 inline constexpr Rgba kSprint{60, 200, 90, 255};    // 초록: 달리기 (Shift 한 번 + W)
@@ -62,6 +75,7 @@ struct TestMap {
     std::vector<GuideArea> guides;
     std::vector<movephys::Zipline> ziplines;  // 충돌 없음. 물리 월드에 함께 넘긴다
     std::vector<CourseSection> sections;      // 난이도별 코스의 구간
+    std::vector<LaneEnd> ends;                // 레인·코스 끝 지점 (quickSpawns 순서)
 
     /// 물리 계산에 들어가는 박스만 (장식 제외)
     std::vector<movephys::AABB> solids() const;

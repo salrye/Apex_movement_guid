@@ -246,6 +246,31 @@ std::vector<Combo> buildCombos(const MovementConfig& cfg, const ComboTimings& t)
                           "Up to 3 wall jumps per airtime. Speed along the wall is kept."});
     }
     {
+        // 수직 집라인: 걸어서 줄 아래로 → E 를 누른 채 위로 → 꼭대기에서 바라보는 턱 위로 내려진다
+        const double grabAt = 0.6;
+        const double ride = 380.0 / cfg.verticalZiplineSpeed;
+        combos.push_back({Move::VerticalZip, "Vertical Zipline",
+                          {makeStep({press(Key::W, true)}, 0.0, 0.15, 0.15, false, "walk to the rope (hold W)"),
+                           makeStep({press(Key::E, true)}, grabAt, 0.6, 1.0, false,
+                                    "at the rope: hold E (grab, ride up, look at the ledge)")},
+                          {{grabAt, "GRAB"}, {grabAt + ride, "TOP"}},
+                          "Keep looking at the ledge: at the top you are pushed onto it. Space mid-rope jumps off."});
+    }
+    {
+        // 집라인 슈퍼 점프: 달려서 점프 → 공중에서 E 로 줄을 잡자마자 (0.1초 안) 점프
+        const double jumpAt = R + 0.30;
+        const double grabAt = jumpAt + 0.20;
+        const double window = cfg.ziplineSuperJumpWindow;
+        combos.push_back({Move::ZipSuperJump, "Zipline Superjump",
+                          {sprint(),
+                           makeStep({press(Key::Space)}, jumpAt, 0.30, 0.40, false, "jump at the red strip"),
+                           makeStep({press(Key::E, true)}, grabAt, 0.20 - k, 0.30, false, "hold E: grab the rope"),
+                           makeStep({press(Key::Space)}, grabAt + window * 0.5, window * 0.5, window * 0.5, true,
+                                    "jump right after the grab (within 0.1s)")},
+                          {{R, "250 u/s"}, {grabAt, "GRAB"}},
+                          "Wheel down makes the timing easy. Look at the platform while you jump."});
+    }
+    {
         // 탭 스트레이프: 슬라이드 점프 → 공중에서 W 떼고 A + 마우스 왼쪽 → 휠 업 연타 (0.08초 간격 칸 4개)
         const double jumpAt = slideAt + 0.10;
         const double turnAt = jumpAt + 0.12;
