@@ -22,6 +22,7 @@ namespace
 	const FLinearColor FloorGray(0.35f, 0.35f, 0.35f);
 	const FLinearColor SolidGray(0.6f, 0.6f, 0.6f);
 	const FLinearColor LavaGray(0.08f, 0.08f, 0.08f);  // 용암(빠지면 안 되는 구역) 자리: 거의 검정
+	const FLinearColor RopeYellow(1.0f, 0.8f, 0.05f);   // 집라인 줄: 회색 맵에서 잘 보이게 노랑
 
 	// 격자 재질(MI_BaseGrid_WUV) 의 텍스처 반복 크기 (cm). 엔진 기본값은 16 / 32
 	constexpr float GridOverlaySizeCm = 100.0f;  // 진한 격자 선 무늬 (1m)
@@ -113,7 +114,7 @@ void AMovePhysTestMap::Build()
 		const FVector B = ToUnreal(Z.b);
 		const FVector Dir = (B - A).GetSafeNormal();
 		AddBlock((A + B) * 0.5, FVector((B - A).Size(), 4.0, 4.0), FRotationMatrix::MakeFromX(Dir).Rotator(),
-		         bShapesOnly ? SolidGray : FLinearColor(0.9f, 0.9f, 0.95f), false);
+		         bShapesOnly ? RopeYellow : FLinearColor(0.9f, 0.9f, 0.95f), false);
 	}
 
 	// 3) 경사로: 기울인 판. 낮은 쪽 끝의 윗면이 바닥 높이(0)에 오도록 놓는다
