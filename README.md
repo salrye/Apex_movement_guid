@@ -32,10 +32,10 @@
       <br><sub>10 Minutes of Best MOVEMENT Compilation — Superglide &amp; Tap Strafing</sub>
     </td>
     <td align="center" width="50%">
-      <a href="https://www.youtube.com/watch?v=9nS5McFNJVU">
-        <img src="https://img.youtube.com/vi/9nS5McFNJVU/hqdefault.jpg" alt="Faide movement montage">
+      <a href="https://www.youtube.com/watch?v=k2iVpUDCg7M">
+        <img src="https://img.youtube.com/vi/k2iVpUDCg7M/hqdefault.jpg" alt="Lurch Strafes #1 movement montage">
       </a>
-      <br><sub>Most of FAIDE — The Fastest Movement GOD Montage</sub>
+      <br><sub>Lurch Strafes #1 — 한국 무빙 탑 레벨 장인의 킬 모음집</sub>
     </td>
   </tr>
 </table>
