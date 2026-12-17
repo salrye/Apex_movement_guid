@@ -26,6 +26,11 @@ struct MovementConfig {
     double jumpSpeed = 300.0;         // 최고 높이 = jumpSpeed^2 / (2*gravity) = 60u
     double jumpBufferTime = 0.1;      // 착지 직전에 누른 점프를 기억하는 시간(버니합 판정 완화)
 
+    // 탭 스트레이프: 공중에서 전진 키를 "새로 누를" 때마다(휠 업 한 칸 = 한 번) 속도 방향을 입력 방향(전진 + A/D) 쪽으로 꺾는다.
+    //   W 를 누르고 있으면 새로 누른 것이 아니므로 안 된다 → 휠 업 연타 + A/D + 마우스를 같은 쪽으로
+    double tapStrafeMaxTurn = 20.0;    // 한 번에 꺾을 수 있는 최대 각도(도)
+    double tapStrafeSpeedKeep = 0.99;  // 최대로 꺾을 때 남기는 속도 비율 (덜 꺾으면 덜 잃는다)
+
     // 벽점프 (월 바운스): 공중에서 벽에 닿은 상태로 점프를 누르면 벽을 차고 튕겨 나간다
     double wallJumpSpeed = 280.0;     // 벽점프 시 위쪽 속도 (현재 상승 속도가 더 크면 그대로 둔다)
     double wallJumpPush = 220.0;      // 벽 바깥 방향으로 더하는 수평 속도

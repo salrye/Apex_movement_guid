@@ -37,15 +37,15 @@ const std::array<MoveGuide, kMoveCount>& moveGuides() {
           "Turn mouse smoothly the same way"},
          "Turn too fast = speed loss. Gain shows on landing."},
         {Move::BunnyHop, "Bunny Hop", true,
-         {"Slide jump to get speed",
-          "Spam Wheel down as you land",
-          "Jump on the landing tick = no friction",
-          "Air strafe between hops (A/D + mouse)"},
-         "A jump pressed up to 0.1s before landing still counts."},
+         {"Sprint + Ctrl: slide",
+          "Wheel down early in the slide (slide jump)",
+          "Keep Ctrl held in the air",
+          "Spam Wheel down as you land = slide hop"},
+         "Landing crouched slides again. A jump up to 0.1s before landing still counts."},
         {Move::WallBounce, "Wall Bounce", true,
-         {"Run at a wall, slide jump",
+         {"Run at a wall, slide jump (Wheel down)",
           "Touch the wall in the air ('wall' shows)",
-          "Space / Wheel down (0.12s grace)",
+          "Wheel down as you touch it (0.12s grace)",
           "Release W, steer with A/D + mouse"},
          "Up to 3 per airtime. Speed along the wall is kept."},
         {Move::ZipJump, "Zipline Jump", true,
@@ -60,30 +60,18 @@ const std::array<MoveGuide, kMoveCount>& moveGuides() {
           "Look at the ledge while riding",
           "At the top you are pushed onto the ledge"},
          "Space mid-rope jumps off toward where you look."},
-        {Move::ZipEntry, "Zip Entry", true,
-         {"Sprint, slide jump toward the rope",
-          "Hold E in the air -> grab with speed",
-          "Speed over 200 u/s is added again",
-          "Ride to the end: fly over the lava"},
-         "Extra rope speed fades slowly (75 u/s per second)."},
         {Move::ZipSuperJump, "Zipline Superjump", true,
          {"Run, jump at the red strip",
           "Hold E -> grab the rope",
           "Space / Wheel down within 0.1s",
           "Look at the platform while jumping"},
          "Wheel down makes the timing easy. Grab->jump ms shows on screen."},
-        {Move::ZipCrouch, "Zip Crouch", true,
-         {"Jump, hold E -> ride",
-          "Watch the gold pads below",
-          "Ctrl ~225u before a pad -> drop",
-          "Land on the pad, jump + E to regrab"},
-         "You fly forward with rope speed after dropping."},
-        {Move::TapStrafe, "Tap Strafe", false,
+        {Move::TapStrafe, "Tap Strafe", true,
          {"Slide jump",
-          "In air: hold A/D, turn mouse that way",
-          "Spam Wheel up (forward taps)",
-          "Watch the direction change"},
-         "NOT in the engine yet: wheel up only taps W for 1 tick."},
+          "In air: release W, hold A (or D)",
+          "Turn mouse the same way",
+          "Spam Wheel up: each tap turns you up to 20 deg"},
+         "Holding W does nothing: only NEW forward presses turn you. 40+ deg in one airtime = success."},
         {Move::Superglide, "Superglide", false,
          {"Mantle onto a ledge",
           "At the top: Space + Ctrl together",
@@ -100,6 +88,8 @@ void MoveTracker::reset() {
     takeoffSpeed_ = 0.0;
     strafed_ = false;
     wallJumpedInAir_ = false;
+    tapTurn_ = 0.0;
+    tapShown_ = false;
     bhopChain_ = 0;
     counts_.fill(0);
     lastTime_.fill(-1.0);
@@ -140,6 +130,8 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
         takeoffSpeed_ = speed;
         strafed_ = false;
         wallJumpedInAir_ = false;
+        tapTurn_ = 0.0;
+        tapShown_ = false;
         if (p.vel.z > 0.0) {  // 점프 (걸어서 떨어진 것은 제외)
             if (groundTicks_ <= 1) {
                 // 착지한 다음 틱에 바로 점프 = 마찰을 받지 않은 버니합
@@ -164,17 +156,18 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
             std::snprintf(buf, sizeof buf, "WALL BOUNCE %d/%d  %.0f u/s", p.wallJumpCount, cfg.maxWallJumps, speed);
             push(Move::WallBounce, buf, time);
         }
+        // 탭 스트레이프: 꺾은 각도를 모아서 기준을 넘으면 한 번 알린다
+        tapTurn_ += p.tapStrafeTurn;
+        if (!tapShown_ && std::abs(tapTurn_) >= kTapStrafeMinTurn) {
+            tapShown_ = true;
+            std::snprintf(buf, sizeof buf, "TAP STRAFE  %.0f deg %s  %.0f u/s", std::abs(tapTurn_), tapTurn_ > 0 ? "left" : "right", speed);
+            push(Move::TapStrafe, buf, time);
+        }
     }
 
     // 집라인
     const int grabToJumpMs = static_cast<int>(std::lround(p.zipRideTime * 1000.0));
     switch (p.zipEvent) {
-        case movephys::ZipEvent::Attach:
-            if (!p.zipVertical && p.zipSpeed > cfg.ziplineSpeed + kZipEntryMinGain) {
-                std::snprintf(buf, sizeof buf, "ZIP ENTRY  %.0f u/s (+%.0f)", p.zipSpeed, p.zipSpeed - cfg.ziplineSpeed);
-                push(Move::ZipEntry, buf, time);
-            }
-            break;
         case movephys::ZipEvent::SuperJump:
             std::snprintf(buf, sizeof buf, "ZIPLINE SUPERJUMP  grab->jump %d ms", grabToJumpMs);
             push(Move::ZipSuperJump, buf, time);
@@ -188,10 +181,6 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
             }
             push(Move::ZipJump, buf, time);
             break;
-        case movephys::ZipEvent::Drop:
-            std::snprintf(buf, sizeof buf, "ZIP CROUCH  %.0f u/s", speed);
-            push(Move::ZipCrouch, buf, time);
-            break;
         case movephys::ZipEvent::TopExit: push(Move::VerticalZip, "VERTICAL ZIPLINE  top", time); break;
         default: break;
     }
@@ -200,6 +189,8 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
         takeoffSpeed_ = speed;
         strafed_ = false;
         wallJumpedInAir_ = false;
+        tapTurn_ = 0.0;
+        tapShown_ = false;
     }
 
     // 착지: 공중에서 늘어난 속도 = 에어 스트레이프 (벽점프로 얻은 속도는 제외)

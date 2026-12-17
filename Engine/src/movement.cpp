@@ -393,6 +393,23 @@ int findGrabbableZipline(const Player& p, const CollisionWorld& world, const Mov
 // 한 틱
 // ---------------------------------------------------------------------------
 
+/// 탭 스트레이프: 수평 속도의 방향을 wishDir 쪽으로 최대 tapStrafeMaxTurn 만큼 돌린다
+static void tapStrafe(Player& p, const Vec3& wishDir, const MovementConfig& cfg) {
+    const double speed = p.vel.length2D();
+    if (speed < 1.0 || wishDir.length2D() < 0.5) return;
+    constexpr double kPi = 3.14159265358979323846;
+    const double current = std::atan2(p.vel.y, p.vel.x);
+    const double target = std::atan2(wishDir.y, wishDir.x);
+    const double diff = std::remainder(target - current, 2.0 * kPi);  // -pi..pi
+    const double maxTurn = cfg.tapStrafeMaxTurn * kPi / 180.0;
+    const double turn = std::clamp(diff, -maxTurn, maxTurn);
+    // 꺾은 만큼만 속도를 잃는다 (최대로 꺾으면 tapStrafeSpeedKeep, 안 꺾으면 그대로)
+    const double kept = speed * (1.0 - (1.0 - cfg.tapStrafeSpeedKeep) * std::abs(turn) / maxTurn);
+    p.vel.x = std::cos(current + turn) * kept;
+    p.vel.y = std::sin(current + turn) * kept;
+    p.tapStrafeTurn = turn * 180.0 / kPi;
+}
+
 void tickPlayer(Player& p, const Input& in, const CollisionWorld& world, const MovementConfig& cfg, double dt) {
     p.yaw = in.yaw;
 
@@ -407,6 +424,9 @@ void tickPlayer(Player& p, const Input& in, const CollisionWorld& world, const M
     const bool jumpPressed = in.jump && !p.jumpHeld;
     p.jumpHeld = in.jump;
     if (jumpPressed) p.jumpBuffer = cfg.jumpBufferTime;
+    const bool forwardPressed = in.forward > 0.0 && !p.forwardHeld;
+    p.forwardHeld = in.forward > 0.0;
+    p.tapStrafeTurn = 0.0;
 
     // 달리기 토글: 누를 때마다 켜기/끄기. 앞으로 가지 않으면 꺼진다.
     if (in.sprintToggle) p.sprinting = !p.sprinting;
@@ -469,6 +489,7 @@ void tickPlayer(Player& p, const Input& in, const CollisionWorld& world, const M
         applyFriction(p.vel, friction, cfg.stopSpeed, dt);
         accelerate(p.vel, wishDir, wishSpeed, cfg.groundAccel, dt);
     } else {
+        if (forwardPressed && !jumpedThisTick) tapStrafe(p, wishDir, cfg);
         airAccelerate(p.vel, wishDir, wishSpeed, cfg.airAccel, cfg.airSpeedCap, dt);
     }
 

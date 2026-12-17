@@ -139,8 +139,9 @@ void drawHelp(int x, int y, const char* areaName) {
         "F2                  move commands (Up/Down)",
         "F3                  key display on/off",
         "",
-        "1-9, 0              guide maps 1-10 (one move each)",
-        "[ / ]               previous / next area (guide 11, test areas)",
+        "1-6                 guide lanes (1 = slide lane, 3 sections)",
+        "7-9                 courses: beginner / intermediate / advanced",
+        "[ / ]               previous / next area (sections, test areas)",
     };
     const int lineH = 20;
     const int count = static_cast<int>(std::size(lines)) + 1;
@@ -310,9 +311,7 @@ Color moveColor(game::Move m) {
         case game::Move::WallBounce: return {230, 120, 230, 255};
         case game::Move::ZipJump: return {90, 200, 240, 255};
         case game::Move::VerticalZip: return {120, 230, 200, 255};
-        case game::Move::ZipEntry: return {110, 170, 255, 255};
         case game::Move::ZipSuperJump: return {255, 240, 120, 255};
-        case game::Move::ZipCrouch: return {170, 200, 255, 255};
         default: return LIGHTGRAY;
     }
 }
@@ -730,9 +729,9 @@ int main() {
         if (playing) {
             if (IsKeyPressed(KEY_SPACE)) pendingJump = true;
             if (IsKeyPressed(KEY_R)) respawn(spawnIndex);
-            // 구역: 1~9·0 = 가이드맵 1~10, [ / ] = 이전 / 다음 (가이드맵 11, 테스트 구역 포함 전체 순환)
-            for (std::size_t i = 0; i < map.spawns.size() && i < 10; ++i) {
-                if (IsKeyPressed(i == 9 ? KEY_ZERO : KEY_ONE + static_cast<int>(i))) respawn(i);
+            // 구역: 1~6 = 레인 (1 = 슬라이드 세 구간 레인), 7~9 = 코스 초급·중급·상급, [ / ] = 이전 / 다음 (구간·테스트 구역 포함 전체 순환)
+            for (std::size_t i = 0; i < map.quickSpawns.size() && i < 9; ++i) {
+                if (IsKeyPressed(KEY_ONE + static_cast<int>(i))) respawn(static_cast<std::size_t>(map.quickSpawns[i]));
             }
             if (IsKeyPressed(KEY_RIGHT_BRACKET)) respawn((spawnIndex + 1) % map.spawns.size());
             if (IsKeyPressed(KEY_LEFT_BRACKET)) respawn((spawnIndex + map.spawns.size() - 1) % map.spawns.size());

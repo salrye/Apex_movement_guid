@@ -33,12 +33,20 @@ void AMovePhysGameMode::StartPlay()
 		if (UDirectionalLightComponent* SunLight = Cast<UDirectionalLightComponent>(Sun->GetLightComponent()))
 		{
 			SunLight->SetAtmosphereSunLight(true);
+			// 디렉셔널 라이트가 둘(해 + 보조광)이라 포워드 셰이딩·반투명·볼류메트릭 포그에 쓸 하나를 정해 준다: 해가 우선
+			SunLight->SetForwardShadingPriority(1);
+			// 그림자 끔: 벽 한쪽에 진하게 지는 그림자가 형태 보기를 방해해서 (면의 밝기 차이는 남겨 형태는 보이게)
+			SunLight->SetCastShadows(false);
 		}
 	}
 	// 보조광: 해 반대편에서 약하게 비춰 그늘진 면도 형태가 보이게 한다 (그림자 없음)
 	if (ADirectionalLight* Fill = World->SpawnActor<ADirectionalLight>(FVector::ZeroVector, FRotator(-30.0, 215.0, 0.0)))
 	{
 		Fill->SetMobility(EComponentMobility::Movable);
+		if (UDirectionalLightComponent* FillDir = Cast<UDirectionalLightComponent>(Fill->GetLightComponent()))
+		{
+			FillDir->SetForwardShadingPriority(0);
+		}
 		if (ULightComponent* FillLight = Fill->GetLightComponent())
 		{
 			FillLight->SetIntensity(3.0f);
@@ -50,6 +58,7 @@ void AMovePhysGameMode::StartPlay()
 	{
 		USkyLightComponent* SkyLight = Sky->GetLightComponent();
 		SkyLight->SetMobility(EComponentMobility::Movable);
+		SkyLight->SetCastShadows(false);
 		SkyLight->bRealTimeCapture = true;
 		SkyLight->RecaptureSky();
 	}
