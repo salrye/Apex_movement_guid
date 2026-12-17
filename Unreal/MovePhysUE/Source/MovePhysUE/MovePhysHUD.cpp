@@ -77,10 +77,23 @@ void AMovePhysHUD::DrawHUD()
 	{
 		return;
 	}
+	if (Pawn->IsMainScreen())
+	{
+		DrawMainScreen(*Pawn);
+		if (Pawn->IsMenuOpen())
+		{
+			DrawMenu(*Pawn, *Pawn->GetMovePhys());
+		}
+		return;
+	}
 	if (Pawn->IsTrainerMode())
 	{
 		DrawTrainer(*Pawn);  // 캐릭터 없이 글자만
 		DrawTopLeftMenu(*Pawn);
+		if (Pawn->IsMenuOpen())
+		{
+			DrawMenu(*Pawn, *Pawn->GetMovePhys());
+		}
 		return;
 	}
 	const UMovePhysMovementComponent& Movement = *Pawn->GetMovePhys();
@@ -397,42 +410,94 @@ void AMovePhysHUD::DrawMenu(const AMovePhysCharacter& Pawn, const UMovePhysMovem
 	const FLinearColor Dim(0.6f, 0.6f, 0.6f);
 	const FLinearColor Sel(1.0f, 0.85f, 0.3f);
 
+	// 설정 메뉴: 모든 설정을 여기서 바꾼다 (단축키 F2 / V / T / P / F3 도 그대로 된다)
 	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), 0, 0, Canvas->ClipX, Canvas->ClipY);
-	const float W = 560.0f;
-	const float H = 330.0f;
+	const float RowH = 50.0f;
+	const float W = 640.0f;
+	const float H = 90.0f + RowH * AMovePhysCharacter::MenuItemCount + 40.0f;
 	const float X = (Canvas->ClipX - W) * 0.5f;
-	const float Y = (Canvas->ClipY - H) * 0.5f;
+	const float Y = FMath::Max(10.0f, (Canvas->ClipY - H) * 0.5f);
 	DrawRect(FLinearColor(0.09f, 0.1f, 0.13f, 0.97f), X, Y, W, H);
-	DrawText(TEXT("메뉴  (F8)"), FLinearColor::White, X + 24, Y + 18, Big, 1.6f);
+	DrawText(TEXT("설정  (Esc)"), FLinearColor::White, X + 24, Y + 18, Big, 1.6f);
 
 	const int32 Selection = Pawn.GetMenuSelection();
-	auto Row = [&](int32 Item, float RowY, const FString& Label, const FString& Value, const FString& Sub)
+	auto Row = [&](int32 Item, const FString& Label, const FString& Value, const FString& Sub)
 	{
+		const float RowY = Y + 76.0f + RowH * Item;
 		const bool bSel = Selection == Item;
 		if (bSel)
 		{
-			DrawRect(FLinearColor(0.2f, 0.22f, 0.3f, 1.0f), X + 16, RowY - 6, W - 32, 62);
-			DrawText(TEXT(">"), Sel, X + 22, RowY + 4, Big, 1.3f);
+			DrawRect(FLinearColor(0.2f, 0.22f, 0.3f, 1.0f), X + 16, RowY - 6, W - 32, RowH - 4);
+			DrawText(TEXT(">"), Sel, X + 22, RowY + 2, Big, 1.2f);
 		}
-		DrawText(Label, bSel ? FLinearColor::White : Dim, X + 46, RowY, Small, 1.4f);
+		DrawText(Label, bSel ? FLinearColor::White : Dim, X + 46, RowY, Small, 1.35f);
 		if (!Value.IsEmpty())
 		{
-			DrawText(FString::Printf(TEXT("<  %s  >"), *Value), bSel ? Sel : FLinearColor::White, X + 330, RowY + 2, Big, 1.3f);
+			DrawText(FString::Printf(TEXT("<  %s  >"), *Value), bSel ? Sel : FLinearColor::White, X + 400, RowY, Big, 1.15f);
 		}
 		if (!Sub.IsEmpty())
 		{
-			DrawText(Sub, Dim, X + 46, RowY + 26, Small, 1.1f);
+			DrawText(Sub, Dim, X + 46, RowY + 22, Small, 1.0f);
 		}
 	};
+	auto OnOff = [](bool b) { return FString(b ? TEXT("켜짐") : TEXT("꺼짐")); };
 
 	const float Sens = Pawn.Sensitivity;
-	Row(AMovePhysCharacter::MenuSensitivity, Y + 80, TEXT("마우스 감도 (에이펙스 기준)"), FString::Printf(TEXT("%.2f"), Sens),
+	Row(AMovePhysCharacter::MenuSensitivity, TEXT("마우스 감도 (에이펙스 기준)"), FString::Printf(TEXT("%.2f"), Sens),
 	    FString::Printf(TEXT("%.4f도 / 카운트   (Shift = x10)"), AMovePhysCharacter::DegPerCount * Sens));
-	Row(AMovePhysCharacter::MenuTickRate, Y + 152, TEXT("물리 틱 속도"), FString::Printf(TEXT("%.0f Hz"), Movement.GetTickRate()),
-	    TEXT("60 / 120 / 144 / 200 / 240"));
-	Row(AMovePhysCharacter::MenuResume, Y + 224, TEXT("계속하기"), FString(), TEXT("Enter / Space"));
+	Row(AMovePhysCharacter::MenuTickRate, TEXT("물리 틱 속도"), FString::Printf(TEXT("%.0f Hz"), Movement.GetTickRate()),
+	    TEXT("60 / 120 / 144 / 200 / 240   (단축키 F2)"));
+	Row(AMovePhysCharacter::MenuThirdPerson, TEXT("3인칭 시점"), OnOff(Pawn.IsThirdPerson()), TEXT("단축키 V"));
+	Row(AMovePhysCharacter::MenuSlowMo, TEXT("슬로 모션 x0.25"), OnOff(Movement.TimeScale != 1.0f), TEXT("단축키 T"));
+	Row(AMovePhysCharacter::MenuPause, TEXT("일시정지"), OnOff(Pawn.IsPausedAfterMenu()), TEXT("메뉴를 닫은 뒤 상태   (단축키 P)"));
+	Row(AMovePhysCharacter::MenuHelp, TEXT("키 안내 창"), OnOff(Pawn.IsHelpOpen()), TEXT("단축키 F3"));
+	Row(AMovePhysCharacter::MenuResume, TEXT("계속하기"), FString(), TEXT("Enter / Space"));
+	Row(AMovePhysCharacter::MenuMainScreen, TEXT("메인 화면으로"), FString(), TEXT("무빙 트레이너 / 자유 연습 선택"));
+	Row(AMovePhysCharacter::MenuQuit, TEXT("게임 종료"), FString(), FString());
 
-	DrawText(TEXT("위/아래: 선택    왼쪽/오른쪽 또는 휠: 변경    F8: 닫기"), Dim, X + 24, Y + H - 30, Small, 1.1f);
+	DrawText(TEXT("위/아래: 선택    왼쪽/오른쪽, 휠, Enter: 변경    Esc: 닫기"), Dim, X + 24, Y + H - 30, Small, 1.1f);
+}
+
+void AMovePhysHUD::DrawMainScreen(const AMovePhysCharacter& Pawn)
+{
+	UFont* Big = GEngine->GetLargeFont();
+	UFont* Small = GEngine->GetSmallFont();
+	const FLinearColor Dim(0.6f, 0.6f, 0.6f);
+	const FLinearColor Sel(1.0f, 0.85f, 0.3f);
+	DrawRect(FLinearColor(0.07f, 0.08f, 0.1f, 1.0f), 0, 0, Canvas->ClipX, Canvas->ClipY);
+
+	const float Cx = Canvas->ClipX * 0.5f;
+	float Y = Canvas->ClipY * 0.22f;
+	DrawCenteredText(TEXT("Apex Movement Guide"), FLinearColor::White, Cx, Y, Big, 2.6f);
+	DrawCenteredText(TEXT("에이펙스 무빙 연습"), Dim, Cx, Y + 64.0f, Small, 1.5f);
+
+	struct FItem
+	{
+		const TCHAR* Name;
+		const TCHAR* Sub;
+	};
+	static const FItem Items[] = {
+		{TEXT("무빙 트레이너"), TEXT("무빙별 커맨드(키 순서와 타이밍)를 보고 연습 → 맵 테스트")},
+		{TEXT("자유 연습"), TEXT("통합맵에서 자유롭게: 숫자 키 1-9 로 레인·코스 이동")},
+		{TEXT("설정"), TEXT("마우스 감도, 물리 틱 속도, 3인칭 ...  (게임 중에는 Esc)")},
+		{TEXT("종료"), TEXT("")},
+	};
+	const float ItemW = 560.0f;
+	const float ItemH = 70.0f;
+	float RowY = Y + 140.0f;
+	for (int32 i = 0; i < UE_ARRAY_COUNT(Items); ++i)
+	{
+		const bool bSel = Pawn.GetMainSelection() == i;
+		DrawRect(bSel ? FLinearColor(0.2f, 0.22f, 0.3f, 1.0f) : FLinearColor(0.11f, 0.12f, 0.15f, 1.0f), Cx - ItemW * 0.5f,
+		         RowY, ItemW, ItemH - 10.0f);
+		DrawCenteredText(Items[i].Name, bSel ? Sel : FLinearColor::White, Cx, RowY + 6.0f, Big, 1.4f);
+		if (Items[i].Sub[0] != 0)
+		{
+			DrawCenteredText(Items[i].Sub, Dim, Cx, RowY + 36.0f, Small, 1.05f);
+		}
+		RowY += ItemH;
+	}
+	DrawCenteredText(TEXT("위/아래 (W/S): 선택     Enter: 시작"), Dim, Cx, Canvas->ClipY - 50.0f, Small, 1.25f);
 }
 
 void AMovePhysHUD::DrawSpeedGraph(const UMovePhysMovementComponent& Movement, float X, float Y, float W, float H)
@@ -473,7 +538,8 @@ void AMovePhysHUD::DrawTopLeftMenu(const AMovePhysCharacter& Pawn)
 		TEXT("트레이너"),
 		TEXT("Up / Down (W / S)   목록에서 선택"),
 		TEXT("Enter               다음 단계 (커맨드 > 맵 테스트)"),
-		TEXT("Backspace           목록으로"),
+		TEXT("Backspace           목록으로 / 목록에서는 메인 화면으로"),
+		TEXT("Esc / F8            설정 메뉴"),
 		TEXT(""),
 		TEXT("커맨드 키           W A S D, Shift, Ctrl, Space"),
 		TEXT("                    Wheel up = 전진 한 번, Wheel dn = 점프"),
@@ -496,7 +562,7 @@ void AMovePhysHUD::DrawTopLeftMenu(const AMovePhysCharacter& Pawn)
 		TEXT("Enter               (맵 끝 하늘색 띠에서) 다음 맵 / 마지막 맵이면 메뉴로"),
 		TEXT("V / T / P           3인칭 / 슬로 x0.25 / 일시정지"),
 		TEXT("F2                  물리 틱 속도"),
-		TEXT("F8                  메뉴 (마우스 감도)"),
+		TEXT("Esc / F8            설정 메뉴 (모든 설정, 메인 화면, 종료)"),
 		TEXT("Backspace           트레이너로"),
 		TEXT("F3                  이 메뉴 닫기"),
 	};

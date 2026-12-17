@@ -38,10 +38,29 @@ public:
 	static constexpr float MinSensitivity = 0.1f;
 	static constexpr float MaxSensitivity = 20.0f;
 
-	// ---- F8 메뉴 (HUD 가 그린다) ----
-	enum EMenuItem : int32 { MenuSensitivity, MenuTickRate, MenuResume, MenuItemCount };
+	// ---- Esc 설정 메뉴 (F8 도 됨, HUD 가 그린다): 모든 설정을 여기서 바꾼다 ----
+	enum EMenuItem : int32
+	{
+		MenuSensitivity,
+		MenuTickRate,
+		MenuThirdPerson,
+		MenuSlowMo,
+		MenuPause,
+		MenuHelp,
+		MenuResume,
+		MenuMainScreen,
+		MenuQuit,
+		MenuItemCount
+	};
 	bool IsMenuOpen() const { return bMenuOpen; }
 	int32 GetMenuSelection() const { return MenuSelection; }
+	/// 메뉴의 "일시정지" 값 (메뉴를 닫으면 이 상태로 돌아간다)
+	bool IsPausedAfterMenu() const { return bPausedBeforeMenu; }
+
+	// ---- 메인 화면 (시작 화면) ----
+	enum EMainItem : int32 { MainTrainer, MainFreePlay, MainSettings, MainQuit, MainItemCount };
+	bool IsMainScreen() const { return bMainScreen; }
+	int32 GetMainSelection() const { return MainSelection; }
 
 	// ---- 무빙 판정 / 입력 표시 (HUD 가 그린다) ----
 	const game::MoveTracker& GetTracker() const { return Tracker; }
@@ -97,6 +116,12 @@ private:
 	void EnterTrainer();
 	void RebuildTrainerCombos();
 	void EnterMapTest();
+	void EnterMainScreen();
+	void EnterFreePlay();
+	void HandleMainKeys(class APlayerController* PC);
+	void QuitGame(class APlayerController* PC);
+	bool bMainScreen = false;
+	int32 MainSelection = MainTrainer;
 
 	game::Trainer Trainer;
 	std::vector<game::KeyEvent> KeyEvents;

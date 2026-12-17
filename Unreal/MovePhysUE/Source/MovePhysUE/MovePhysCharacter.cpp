@@ -57,7 +57,7 @@ void AMovePhysCharacter::BeginPlay()
 	LoadSettings();  // 물리 틱 속도도 여기서 정해진다 → 트레이너 커맨드는 그 뒤에 만든다
 	RebuildTrainerCombos();
 	RespawnAt(0);
-	// 시작 화면 = 무빙 트레이너 (맵은 트레이너에서 Enter, 또는 명령줄 -MovePhysQuick=N 으로 숫자 키 N 위치에서 바로 시작)
+	// 시작 화면 = 메인 화면 (명령줄 -MovePhysQuick=N 이면 숫자 키 N 위치의 맵에서 바로 시작: 화면 확인용)
 	int32 StartQuick = 0;
 	const std::vector<int>& StartSpawns = AMovePhysTestMap::Shared().quickSpawns;
 	if (FParse::Value(FCommandLine::Get(), TEXT("MovePhysQuick="), StartQuick) && StartQuick >= 1 &&
@@ -68,7 +68,7 @@ void AMovePhysCharacter::BeginPlay()
 	}
 	else
 	{
-		EnterTrainer();
+		EnterMainScreen();  // 시작 화면 = 메인 화면 (무빙 트레이너 / 자유 연습)
 	}
 
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -187,8 +187,64 @@ void AMovePhysCharacter::EnterTrainer()
 {
 	SetMenuOpen(false);
 	Trainer.showMenu();
+	bMainScreen = false;
 	bTrainerMode = true;
 	Movement->bPaused = true;  // 트레이너 화면에서는 캐릭터가 움직이지 않는다
+}
+
+// ---------------------------------------------------------------------------
+// 메인 화면: 무빙 트레이너 / 자유 연습(통합맵) / 설정 / 종료
+// ---------------------------------------------------------------------------
+
+void AMovePhysCharacter::EnterMainScreen()
+{
+	SetMenuOpen(false);
+	bMainScreen = true;
+	bTrainerMode = true;  // 맵은 그리지 않고 글자만 (트레이너 화면과 같이)
+	Movement->bPaused = true;
+	MainSelection = MainTrainer;
+}
+
+void AMovePhysCharacter::EnterFreePlay()
+{
+	// 자유 연습: 연습 여부와 상관없이 통합맵의 1번 레인에서 시작. 숫자 키 1-9 로 어디든 간다
+	bMainScreen = false;
+	bTrainerMode = false;
+	Movement->bPaused = false;
+	KeyEvents.clear();
+	const std::vector<int>& Quick = AMovePhysTestMap::Shared().quickSpawns;
+	RespawnAt(Quick.empty() ? 0 : Quick[0]);
+}
+
+void AMovePhysCharacter::QuitGame(APlayerController* PC)
+{
+	SaveSettings();
+	PC->ConsoleCommand(TEXT("quit"));
+}
+
+void AMovePhysCharacter::HandleMainKeys(APlayerController* PC)
+{
+	Movement->SetFrameInput(0.0f, 0.0f, false, false, ViewYaw);
+	if (PC->WasInputKeyJustPressed(EKeys::Up) || PC->WasInputKeyJustPressed(EKeys::W))
+	{
+		MainSelection = (MainSelection + MainItemCount - 1) % MainItemCount;
+	}
+	if (PC->WasInputKeyJustPressed(EKeys::Down) || PC->WasInputKeyJustPressed(EKeys::S))
+	{
+		MainSelection = (MainSelection + 1) % MainItemCount;
+	}
+	if (!PC->WasInputKeyJustPressed(EKeys::Enter) && !PC->WasInputKeyJustPressed(EKeys::SpaceBar))
+	{
+		return;
+	}
+	switch (MainSelection)
+	{
+		case MainTrainer: EnterTrainer(); break;
+		case MainFreePlay: EnterFreePlay(); break;
+		case MainSettings: SetMenuOpen(true); break;
+		case MainQuit: QuitGame(PC); break;
+		default: break;
+	}
 }
 
 const game::Combo* AMovePhysCharacter::GetCurrentCombo() const
@@ -219,6 +275,7 @@ const game::Combo* AMovePhysCharacter::GetCurrentCombo() const
 
 void AMovePhysCharacter::EnterMapTest()
 {
+	bMainScreen = false;
 	bTrainerMode = false;
 	Movement->bPaused = false;
 	KeyEvents.clear();
@@ -277,6 +334,11 @@ void AMovePhysCharacter::HandleTrainerKeys(APlayerController* PC)
 		Nav(EKeys::S, game::Trainer::Nav::Down);
 	}
 	Nav(EKeys::Enter, game::Trainer::Nav::Enter);
+	if (bMenu && PC->WasInputKeyJustPressed(EKeys::BackSpace))
+	{
+		EnterMainScreen();  // 트레이너 목록에서 Backspace = 메인 화면
+		return;
+	}
 	Nav(EKeys::BackSpace, game::Trainer::Nav::Back);
 
 	// 목록 화면에서도 넘긴다: 트레이너가 "지금 누르고 있는 키"를 알아야 미리 누른 W 등을 인식한다
@@ -317,6 +379,7 @@ void AMovePhysCharacter::LoadSettings()
 	{
 		TickRateIndex = FMath::Clamp(SavedRate, 0, TickRateCount - 1);
 	}
+	GConfig->GetBool(SettingsSection, TEXT("ThirdPerson"), bThirdPerson, GGameUserSettingsIni);
 	Movement->SetTickRate(TickRates[TickRateIndex]);
 }
 
@@ -328,6 +391,7 @@ void AMovePhysCharacter::SaveSettings() const
 	}
 	GConfig->SetFloat(SettingsSection, TEXT("Sensitivity"), Sensitivity, GGameUserSettingsIni);
 	GConfig->SetInt(SettingsSection, TEXT("TickRateIndex"), TickRateIndex, GGameUserSettingsIni);
+	GConfig->SetBool(SettingsSection, TEXT("ThirdPerson"), bThirdPerson, GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
 
@@ -390,10 +454,16 @@ void AMovePhysCharacter::HandleMenuKeys(APlayerController* PC, float DeltaSecond
 	{
 		MenuSelection = (MenuSelection + 1) % MenuItemCount;
 	}
-	if (MenuSelection == MenuResume && (PC->WasInputKeyJustPressed(EKeys::Enter) || PC->WasInputKeyJustPressed(EKeys::SpaceBar)))
+	const bool bEnter = PC->WasInputKeyJustPressed(EKeys::Enter) || PC->WasInputKeyJustPressed(EKeys::SpaceBar);
+	if (bEnter)
 	{
-		SetMenuOpen(false);
-		return;
+		switch (MenuSelection)
+		{
+			case MenuResume: SetMenuOpen(false); return;
+			case MenuMainScreen: EnterMainScreen(); return;
+			case MenuQuit: QuitGame(PC); return;
+			default: break;
+		}
 	}
 
 	// 좌/우: 누른 순간 한 번, 계속 누르고 있으면 반복
@@ -417,6 +487,22 @@ void AMovePhysCharacter::HandleMenuKeys(APlayerController* PC, float DeltaSecond
 	// 마우스 휠도 값 조절에 쓴다
 	if (PC->WasInputKeyJustPressed(EKeys::MouseScrollUp)) Dir = 1;
 	if (PC->WasInputKeyJustPressed(EKeys::MouseScrollDown)) Dir = -1;
+	// 켜기/끄기 칸: 좌/우 또는 Enter 로 바꾼다
+	const bool bToggle = (Dir != 0 && (Pressed(EKeys::Left, EKeys::A) || Pressed(EKeys::Right, EKeys::D) ||
+	                                   PC->WasInputKeyJustPressed(EKeys::MouseScrollUp) ||
+	                                   PC->WasInputKeyJustPressed(EKeys::MouseScrollDown))) ||
+	                     bEnter;
+	if (bToggle)
+	{
+		switch (MenuSelection)
+		{
+			case MenuThirdPerson: bThirdPerson = !bThirdPerson; SaveSettings(); return;
+			case MenuSlowMo: Movement->TimeScale = Movement->TimeScale == 1.0f ? 0.25f : 1.0f; return;
+			case MenuPause: bPausedBeforeMenu = !bPausedBeforeMenu; return;
+			case MenuHelp: bHelpOpen = !bHelpOpen; return;
+			default: break;
+		}
+	}
 	if (Dir == 0)
 	{
 		return;
@@ -439,17 +525,6 @@ void AMovePhysCharacter::HandleMenuKeys(APlayerController* PC, float DeltaSecond
 
 void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 {
-	if (PC->WasInputKeyJustPressed(EKeys::F8))
-	{
-		SetMenuOpen(!bMenuOpen);
-	}
-	if (bMenuOpen)
-	{
-		HandleMenuKeys(PC, DeltaSeconds);
-		Movement->SetFrameInput(0.0f, 0.0f, false, false, ViewYaw);  // 메뉴 중에는 이동 입력 없음
-		return;
-	}
-
 	// 시선: 1카운트 = 0.022도 x 감도 (DefaultInput.ini 에서 마우스 축 배율·스무딩·FOV 보정을 꺼 두었으므로 델타 = 카운트)
 	double Dx = 0.0;
 	double Dy = 0.0;
@@ -547,6 +622,7 @@ void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 	if (PC->WasInputKeyJustPressed(EKeys::V))
 	{
 		bThirdPerson = !bThirdPerson;
+		SaveSettings();
 	}
 	if (PC->WasInputKeyJustPressed(EKeys::T))
 	{
@@ -609,7 +685,24 @@ void AMovePhysCharacter::Tick(float DeltaSeconds)
 		FrameEvents.clear();
 		PollKeyEvents(PC, FrameEvents);
 		UpdateMouseDirection(PC, FrameEvents);
-		if (bTrainerMode)
+		// Esc (또는 F8) = 설정 메뉴. 어느 화면에서든 열린다. 열려 있는 동안 키는 메뉴 조작에만 쓴다
+		if (PC->WasInputKeyJustPressed(EKeys::Escape) || PC->WasInputKeyJustPressed(EKeys::F8))
+		{
+			SetMenuOpen(!bMenuOpen);
+		}
+		else if (bMenuOpen)
+		{
+			HandleMenuKeys(PC, DeltaSeconds);
+		}
+		if (bMenuOpen)
+		{
+			Movement->SetFrameInput(0.0f, 0.0f, false, false, ViewYaw);  // 메뉴 중에는 이동 입력 없음
+		}
+		else if (bMainScreen)
+		{
+			HandleMainKeys(PC);
+		}
+		else if (bTrainerMode)
 		{
 			HandleTrainerKeys(PC);
 		}

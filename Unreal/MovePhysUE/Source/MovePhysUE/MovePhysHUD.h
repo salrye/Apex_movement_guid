@@ -26,6 +26,7 @@ private:
 	TArray<FString> WrapLines(const FString& Text, float MaxW, class UFont* Font, float Scale);
 	int32 DrawWrapped(const FString& Text, const FLinearColor& Color, float X, float Y, float MaxW, class UFont* Font, float Scale);
 	void DrawMenu(const class AMovePhysCharacter& Pawn, const class UMovePhysMovementComponent& Movement);
+	void DrawMainScreen(const class AMovePhysCharacter& Pawn);
 	/// 우측 하단: 지금 누른 키 + 최근 입력 순서
 	void DrawInputWindow(const class AMovePhysCharacter& Pawn);
 	/// 위쪽 가운데: 가이드맵의 목표 무빙과 입력 순서

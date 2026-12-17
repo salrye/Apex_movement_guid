@@ -19,7 +19,7 @@ git clone https://github.com/salrye/Apex_movement_guid.git
 
 | 버전 | 특징 | 필요한 것 |
 |---|---|---|
-| **Unreal** (`Unreal/MovePhysUE`) | 1인칭 화면, 무빙 트레이너(리듬 판정), 난이도별 코스 | Unreal Engine 5.8, Visual Studio 2022 ("C++를 사용한 게임 개발") |
+| **Unreal** (`Unreal/MovePhysUE`) | 1인칭 화면, 메인 화면, 무빙 트레이너(커맨드 보기), 난이도별 코스, Esc 설정 메뉴 | Unreal Engine 5.8, Visual Studio 2022 ("C++를 사용한 게임 개발") |
 | **raylib 샌드박스** (`Engine/`) | 가볍고 빌드가 빠름, 3인칭 디버그 화면, 단위 테스트 | g++ 14 (MinGW), CMake 3.20+, Ninja |
 
 ### Unreal 버전
@@ -30,7 +30,7 @@ git clone https://github.com/salrye/Apex_movement_guid.git
 
 > `Unreal/` 은 저장소의 `Engine/` 코드를 상대 경로로 가져다 컴파일한다. `MovePhysUE` 폴더만 다른 곳으로 옮기면 빌드되지 않는다.
 
-**직접 exe 만들기**: 에디터에서 **Platforms → Windows → Package Project** 를 고르고 출력 폴더를 지정한다.
+**직접 exe 만들기**: 에디터에서 **Platforms → Windows → Package Project** 를 고르고 출력 폴더를 지정한다. 패키징에 필요한 설정(엔진 빈 맵, 격자 재질, 한글 글꼴 포함)은 `Config/DefaultGame.ini` 에 들어 있다.
 
 ### raylib 샌드박스
 
