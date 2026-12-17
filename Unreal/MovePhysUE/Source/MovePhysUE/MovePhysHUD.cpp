@@ -159,16 +159,18 @@ void AMovePhysHUD::DrawHUD()
 	// 맵 맨 끝 (하늘색 띠): 처음부터 / 다음 맵
 	const int32 NextSpawn = Pawn->GetLaneEndNextSpawn();
 	const TArray<FMovePhysSpawnPoint> Spawns = AMovePhysTestMap::GetSpawnPoints();
-	if (Spawns.IsValidIndex(NextSpawn))
+	const bool bToMenu = NextSpawn == AMovePhysCharacter::LaneEndToMenu;
+	if (Spawns.IsValidIndex(NextSpawn) || bToMenu)
 	{
+		const FString EnterText = bToMenu ? FString(TEXT("Enter  메뉴로 (마지막 맵)"))
+		                                  : FString::Printf(TEXT("Enter  다음 맵: %s"),
+		                                                    *MovePhysKo::Text(TCHAR_TO_UTF8(*Spawns[NextSpawn].Name)));
 		const float Cx = Canvas->ClipX * 0.5f;
 		const float Py = Canvas->ClipY * 0.5f + 90.0f;
 		DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.6f), Cx - 330.0f, Py - 10.0f, 660.0f, 104.0f);
 		DrawCenteredText(TEXT("도착!"), FLinearColor(1.0f, 0.85f, 0.25f), Cx, Py, Big, 1.6f);
 		DrawCenteredText(TEXT("R  처음부터 다시"), FLinearColor::White, Cx, Py + 40.0f, Small, 1.4f);
-		DrawCenteredText(FString::Printf(TEXT("Enter  다음 맵: %s"),
-		                                 *MovePhysKo::Text(TCHAR_TO_UTF8(*Spawns[NextSpawn].Name))),
-		                 FLinearColor(0.5f, 1.0f, 0.6f), Cx, Py + 66.0f, Small, 1.4f);
+		DrawCenteredText(EnterText, FLinearColor(0.5f, 1.0f, 0.6f), Cx, Py + 66.0f, Small, 1.4f);
 	}
 
 	DrawSpeedGraph(Movement, 24.0f, Canvas->ClipY - 150.0f, 420.0f, 126.0f);
@@ -491,7 +493,7 @@ void AMovePhysHUD::DrawTopLeftMenu(const AMovePhysCharacter& Pawn)
 		TEXT("7-9                 코스: 초급 / 중급 / 상급"),
 		TEXT("[ / ]               이전 / 다음 구역 (레인 안 구간 출발점 포함)"),
 		TEXT("R                   여기서 다시 시작"),
-		TEXT("Enter               (맵 맨 끝 하늘색 띠에서) 다음 맵으로"),
+		TEXT("Enter               (맵 끝 하늘색 띠에서) 다음 맵 / 마지막 맵이면 메뉴로"),
 		TEXT("V / T / P           3인칭 / 슬로 x0.25 / 일시정지"),
 		TEXT("F2                  물리 틱 속도"),
 		TEXT("F8                  메뉴 (마우스 감도)"),

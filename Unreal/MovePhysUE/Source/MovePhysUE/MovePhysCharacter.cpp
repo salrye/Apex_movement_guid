@@ -515,6 +515,11 @@ void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 	{
 		RespawnAt(SpawnIndex);
 	}
+	if (LaneEndNextSpawn == LaneEndToMenu && PC->WasInputKeyJustPressed(EKeys::Enter))
+	{
+		EnterTrainer();  // 마지막 맵 끝에서 Enter = 메뉴로
+		return;
+	}
 	if (LaneEndNextSpawn >= 0 && PC->WasInputKeyJustPressed(EKeys::Enter))
 	{
 		RespawnAt(LaneEndNextSpawn);  // 맵 끝에서 Enter = 다음 맵
@@ -626,10 +631,11 @@ void AMovePhysCharacter::Tick(float DeltaSeconds)
 		for (int32 i = 0; i < static_cast<int32>(Map.ends.size()); ++i)
 		{
 			const game::LaneEnd& E = Map.ends[static_cast<size_t>(i)];
-			if (LaneEndNextSpawn < 0 && !bTrainerMode && P->onGround && game::inBox(E.box, P->pos) &&
+			if (LaneEndNextSpawn == -1 && !bTrainerMode && P->onGround && game::inBox(E.box, P->pos) &&
 			    !Quick.empty())
 			{
-				LaneEndNextSpawn = Quick[static_cast<size_t>((E.quick + 1) % static_cast<int>(Quick.size()))];
+				const int32 Next = E.quick + 1;
+				LaneEndNextSpawn = Next < static_cast<int32>(Quick.size()) ? Quick[static_cast<size_t>(Next)] : LaneEndToMenu;
 			}
 		}
 	}

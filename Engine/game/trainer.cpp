@@ -254,8 +254,8 @@ std::vector<Combo> buildCombos(const MovementConfig& cfg, const ComboTimings& t)
         const double wallAt = jumpAt + 0.35;
         combos.push_back({Move::WallBounce, "Wall Bounce",
                           {sprint(), slide(0.25),
-                           makeStep({press(Key::Space)}, jumpAt, 0.10 - k, 0.25, true, "slide jump at the wall"),
-                           makeStep({press(Key::Space)}, wallAt + 0.02, cfg.jumpBufferTime + 0.02,
+                           makeStep({press(Key::WheelDown)}, jumpAt, 0.10 - k, 0.25, true, "slide jump at the wall"),
+                           makeStep({press(Key::WheelDown)}, wallAt + 0.02, cfg.jumpBufferTime + 0.02,
                                     cfg.wallJumpGraceTime - 0.02, false, "jump as you touch the wall"),
                            makeStep({release(Key::W), pressAny(Key::A), pressAny(Key::MouseLeft)}, wallAt + 0.15, 0.10, 0.30, false,
                                     "release W, steer: A or D + mouse the same way")},
@@ -310,8 +310,8 @@ std::vector<Combo> buildCombos(const MovementConfig& cfg, const ComboTimings& t)
         const double wallAt = jumpAt + 0.30;
         Combo c{Move::WallBounce, "Wall Jump (no slide)",
                 {sprint(),
-                 makeStep({press(Key::Space)}, jumpAt, 0.15, 0.40, false, "run at the wall at an angle, jump"),
-                 makeStep({press(Key::Space)}, wallAt, cfg.jumpBufferTime + 0.02, cfg.wallJumpGraceTime - 0.02, false,
+                 makeStep({press(Key::WheelDown)}, jumpAt, 0.15, 0.40, false, "run at the wall at an angle, jump"),
+                 makeStep({press(Key::WheelDown)}, wallAt, cfg.jumpBufferTime + 0.02, cfg.wallJumpGraceTime - 0.02, false,
                           "jump again as you touch the wall"),
                  makeStep({press(Key::Ctrl, true)}, wallAt + 0.20, 0.15, 0.20, false, "tuck (Ctrl) to clear the ledge")},
                 {{R, "250 u/s"}, {wallAt, "WALL"}},
@@ -326,9 +326,9 @@ std::vector<Combo> buildCombos(const MovementConfig& cfg, const ComboTimings& t)
         const double wallAt = jumpAt + 0.35;
         Combo c{Move::WallBounce, "180 Wall Jump",
                 {sprint(),
-                 makeStep({press(Key::Space)}, jumpAt, 0.15, 0.40, false, "jump at the wall"),
+                 makeStep({press(Key::WheelDown)}, jumpAt, 0.15, 0.40, false, "jump at the wall"),
                  makeStep({press(Key::MouseLeft)}, wallAt - 0.15, 0.15, 0.10, false, "turn the mouse around (180)"),
-                 makeStep({press(Key::Space)}, wallAt, cfg.jumpBufferTime + 0.02, cfg.wallJumpGraceTime - 0.02, false,
+                 makeStep({press(Key::WheelDown)}, wallAt, cfg.jumpBufferTime + 0.02, cfg.wallJumpGraceTime - 0.02, false,
                           "jump as you touch the wall"),
                  makeStep({press(Key::W, true)}, wallAt + 0.10, 0.10, 0.25, false, "W: run on the way you came")},
                 {{R, "250 u/s"}, {wallAt, "WALL"}},
@@ -407,14 +407,16 @@ std::string stepText(const ComboStep& s) {
 std::string comboText(const Combo& c) {
     std::string out;
     std::string prev;
+    std::string prevHint;
     for (const ComboStep& s : c.steps) {
         const std::string text = stepText(s);
-        // 휠 연타 칸이 이어지면 한 번만 쓴다 ("Wheel up")
+        // 같은 휠 연타 칸(설명도 같음)이 이어지면 한 번만 쓴다 ("Wheel up"). 다른 동작이면 따로 쓴다 (월 바운스: 점프 > 벽 점프)
         const bool wheel = s.tokens.size() == 1 && (s.tokens[0].key == Key::WheelUp || s.tokens[0].key == Key::WheelDown);
-        if (wheel && text == prev) continue;
+        if (wheel && text == prev && std::string(s.hint) == prevHint) continue;
         if (!out.empty()) out += "  >  ";
         out += text;
         prev = text;
+        prevHint = s.hint;
     }
     return out;
 }

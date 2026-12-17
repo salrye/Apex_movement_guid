@@ -226,21 +226,24 @@ TestMap buildTestMap() {
         addGuide(5, Move::ZipSuperJump, "Zipline Superjump");
     }
 
-    // 레인 끝 지점: 모든 레인의 맨 끝 (막다른 벽이 있으면 그 벽 앞) 300u. 하늘색 띠로 표시하고,
+    // 레인 끝 지점: 레인의 맨 끝 (막다른 벽이 있으면 그 벽 앞, 줄 레인은 턱·발판 위). 하늘색 띠로 표시하고,
     // 여기 서면 "R 처음부터 / Enter 다음 맵" 안내가 뜬다. 레인 i 의 숫자 키 = quickSpawns[i]
-    auto laneEnd = [&](int i, double lx1) {
+    auto laneEnd = [&](int i, double lx0, double lx1, double z = 0.0) {
         const Lane l = lane(i);
-        const AABB pad{{kLaneStartX + lx1 - kEndDepth, l.yLo, 0}, {kLaneStartX + lx1, l.yHi, kStripHeight}};
+        const AABB pad{{kLaneStartX + lx0, l.yLo, z}, {kLaneStartX + lx1, l.yHi, z + kStripHeight}};
         decor(pad, strip::kEnd);
-        m.ends.push_back({AABB{{pad.min.x, pad.min.y, -10}, {pad.max.x, pad.max.y, 30}}, i});
+        m.ends.push_back({AABB{{pad.min.x, pad.min.y, z - 10}, {pad.max.x, pad.max.y, z + 30}}, i});
     };
     constexpr double kLaneEndLx = kEastX - kLaneStartX;  // 레인 동쪽 끝
-    laneEnd(0, kLaneEndLx);
-    laneEnd(1, kLaneEndLx);
-    laneEnd(2, kLaneEndLx);
-    laneEnd(3, 1000);  // 월 바운스: 막다른 벽(lx 1000) 앞
-    laneEnd(4, kLaneEndLx);
-    laneEnd(5, kLaneEndLx);
+    laneEnd(0, kLaneEndLx - kEndDepth, kLaneEndLx);
+    laneEnd(1, kLaneEndLx - kEndDepth, kLaneEndLx);
+    laneEnd(2, kLaneEndLx - kEndDepth, kLaneEndLx);
+    laneEnd(3, 1000 - kEndDepth, 1000);  // 월 바운스: 막다른 벽(lx 1000) 앞
+    // 줄 레인은 턱·발판 위가 곧 끝: 그 바로 뒤를 벽으로 막아 레인을 짧게 끝낸다
+    block(4, 1200, 1260, 0, kLaneWidth, 0, kDividerHeight, kObstacleColor);
+    laneEnd(4, 600, 1200, 280);  // 수직 집라인: 280 턱 위 전체
+    block(5, 2100, 2160, 0, kLaneWidth, 0, kDividerHeight, kObstacleColor);
+    laneEnd(5, 1650, 2100, 200);  // 슈퍼 점프: 200 발판 위 전체
 
     // =======================================================================
     // 난이도별 코스 (초급 / 중급 / 상급). 참고 강의의 챕터 구성만 따르고 지형은 상자로 단순화했다.

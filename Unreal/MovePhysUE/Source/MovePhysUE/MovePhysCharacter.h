@@ -50,6 +50,8 @@ public:
 	int32 GetCurrentGuide() const { return CurrentGuide; }
 	/// 레인·코스 끝 지점에 서 있으면 다음 무빙의 스폰 번호, 아니면 -1 (Enter = 그리로 이동, R = 처음부터)
 	int32 GetLaneEndNextSpawn() const { return LaneEndNextSpawn; }
+	/// GetLaneEndNextSpawn 이 이 값이면 마지막 맵의 끝: Enter = 메뉴(무빙 트레이너)로
+	static constexpr int32 LaneEndToMenu = -2;
 	/// 입력 기록에 쓰는 실제 경과 시간(초)
 	double GetRealTime() const { return RealTime; }
 	bool IsWheelUpLit() const { return WheelUpFlash > 0.0; }
