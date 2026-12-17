@@ -4,7 +4,7 @@
 
 ## 실행 파일 다운로드
 
-> ⏳ **준비 중.** Unreal 버전을 Windows 실행 파일(.exe)로 패키징한 뒤 여기에 링크를 올릴 예정이다.
+**[⬇️ MovePhysUE_Windows.zip 받기 (v0.1.0)](https://github.com/salrye/Apex_movement_guid/releases/latest)** — Windows 64비트, 약 270MB
 
 받은 뒤에는 Unreal Engine 을 설치할 필요가 없다. zip 을 풀고 폴더 안의 `MovePhysUE.exe` 를 실행하면 된다.
 처음 실행할 때 Visual C++ 런타임 / DirectX 설치 창이 뜨면 그대로 설치한다.
