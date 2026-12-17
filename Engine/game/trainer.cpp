@@ -160,6 +160,18 @@ ComboTimings measureTimings(const MovementConfig& cfg, const FlatTick& tick) {
         tick(bh, in);
         if (bh.onGround && !wasGround) t.hopLands.push_back(static_cast<double>(i) * dt);
     }
+    // 슬라이딩 버니합: 같은 방법, Ctrl 을 계속 누른 채 (공중 웅크리기는 다리를 당겨서 착지가 조금 달라진다)
+    Player sh;
+    sh.onGround = true;
+    wasGround = true;
+    for (int i = 0; i < 2000 && t.slideHopLands.size() < 3; ++i) {
+        Input in;
+        in.crouch = true;
+        in.jump = i == 0 || (sh.onGround && !wasGround);
+        wasGround = sh.onGround;
+        tick(sh, in);
+        if (sh.onGround && !wasGround) t.slideHopLands.push_back(static_cast<double>(i) * dt);
+    }
     return t;
 }
 
@@ -221,14 +233,19 @@ std::vector<Combo> buildCombos(const MovementConfig& cfg, const ComboTimings& t)
                           "Turn the mouse smoothly toward the A/D side. Turning too fast loses speed."});
     }
     {
+        // 슬라이딩 버니합: 슬라이드 → 휠 다운으로 점프 → Ctrl 을 계속 누른 채 착지할 때마다 휠 다운.
+        // 점프는 Space 가 아니라 휠 다운 (연타로 착지 틱을 맞추기 쉽다)
+        const double jumpAt = slideAt + 0.10;
         Combo c{Move::BunnyHop, "Bunny Hop",
-                {makeStep({press(Key::Space)}, 0.0, 0.15, 0.15, false, "jump")},
-                {},
-                "A jump up to 0.1s before landing is buffered: spam Wheel down near the ground."};
+                {sprint(), slide(0.25),
+                 makeStep({press(Key::WheelDown)}, jumpAt, 0.10 - k, 0.25, true, "slide jump with Wheel down")},
+                {{R, "250 u/s"}, {slideAt, "SLIDE"}},
+                "Keep Ctrl held the whole time. A jump up to 0.1s before landing is buffered: spam Wheel down near the ground."};
         // 착지 틱(또는 그 다음 틱)에 점프. 착지 전 jumpBufferTime 안에 누른 점프도 착지 틱에 나간다
-        for (const double land : t.hopLands) {
-            c.steps.push_back(makeStep({press(Key::Space)}, land, cfg.jumpBufferTime - k, k, false, "jump on landing"));
-            c.cues.push_back({land, "LAND"});
+        for (const double land : t.slideHopLands) {
+            c.steps.push_back(makeStep({press(Key::WheelDown)}, jumpAt + land, cfg.jumpBufferTime - k, k, false,
+                                       "keep Ctrl, Wheel down on landing"));
+            c.cues.push_back({jumpAt + land, "LAND"});
         }
         combos.push_back(std::move(c));
     }

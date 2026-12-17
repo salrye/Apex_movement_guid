@@ -57,6 +57,7 @@ constexpr int kLaneCount = 6;
 constexpr double kDividerHeight = 420.0;  // 수직 집라인 턱(280) 위에서 점프해도 못 넘는 높이
 constexpr double kStripHeight = 2.0;  // 바닥 색 띠 두께 (충돌 없음)
 constexpr double kCeilingZ = 56.0;    // 터널 천장: 선 키(72)는 못 들어가고 웅크린 키(48)는 통과
+constexpr double kEndDepth = 300.0;  // 끝 지점 깊이 (레인·코스 맨 끝)
 constexpr Rgba kWallColor{70, 75, 90, 255};
 constexpr Rgba kLaneWallColor{85, 90, 110, 255};
 constexpr Rgba kObstacleColor{150, 100, 200, 255};
@@ -177,7 +178,7 @@ TestMap buildTestMap() {
     }
     addGuide(1, Move::AirStrafe, "Air Strafe");
 
-    // [5] 버니합: 슬라이드 점프 후, 빨간 띠마다 착지 순간 점프 (휠 다운 연타)
+    // [5] 슬라이딩 버니합: 슬라이드 점프(휠 다운) 후 Ctrl 을 누른 채, 빨간 띠마다 착지 순간 휠 다운
     strip(2, 0, 500, strip::kSprint);
     strip(2, 500, 700, strip::kCrouch);
     for (int k = 0; k < 10; ++k) strip(2, 950 + 300.0 * k, 1010 + 300.0 * k, strip::kJump);
@@ -225,23 +226,21 @@ TestMap buildTestMap() {
         addGuide(5, Move::ZipSuperJump, "Zipline Superjump");
     }
 
-    // 레인 끝 지점 (금색 띠). 레인 i 의 숫자 키 = quickSpawns[i]
-    auto laneEnd = [&](int i, double lx0, double lx1, double yOff0, double yOff1, double z) {
+    // 레인 끝 지점: 모든 레인의 맨 끝 (막다른 벽이 있으면 그 벽 앞) 300u. 하늘색 띠로 표시하고,
+    // 여기 서면 "R 처음부터 / Enter 다음 맵" 안내가 뜬다. 레인 i 의 숫자 키 = quickSpawns[i]
+    auto laneEnd = [&](int i, double lx1) {
         const Lane l = lane(i);
-        LaneEnd e;
-        e.box = AABB{{kLaneStartX + lx0, l.yLo + yOff0, z - 10}, {kLaneStartX + lx1, l.yLo + yOff1, z + 30}};
-        e.quick = i;
-        m.ends.push_back(e);
+        const AABB pad{{kLaneStartX + lx1 - kEndDepth, l.yLo, 0}, {kLaneStartX + lx1, l.yHi, kStripHeight}};
+        decor(pad, strip::kEnd);
+        m.ends.push_back({AABB{{pad.min.x, pad.min.y, -10}, {pad.max.x, pad.max.y, 30}}, i});
     };
-    laneEnd(0, kSecJumpSlide + 1600, kSecJumpSlide + 1800, 40, kLaneWidth - 40, 0);
-    laneEnd(1, 900, 1150, 380, kLaneWidth - 20, 0);  // 에어 스트레이프 왼쪽
-    laneEnd(1, 900, 1150, 20, 220, 0);               // 오른쪽
-    laneEnd(2, 3800, 4000, 40, kLaneWidth - 40, 0);
-    laneEnd(3, 700, 800, 40, kLaneWidth - 40, 0);    // 월 바운스: 벽(보라 띠)까지 갔다가 튕겨 돌아와야 도착
-    m.ends.back().hasVia = true;
-    m.ends.back().via = AABB{{kLaneStartX + 880, lane(3).yLo, -10}, {kLaneStartX + 1000, lane(3).yHi, 2000}};
-    laneEnd(4, 700, 1000, 40, kLaneWidth - 40, 280);
-    laneEnd(5, 1700, 2050, 40, kLaneWidth - 40, 200);
+    constexpr double kLaneEndLx = kEastX - kLaneStartX;  // 레인 동쪽 끝
+    laneEnd(0, kLaneEndLx);
+    laneEnd(1, kLaneEndLx);
+    laneEnd(2, kLaneEndLx);
+    laneEnd(3, 1000);  // 월 바운스: 막다른 벽(lx 1000) 앞
+    laneEnd(4, kLaneEndLx);
+    laneEnd(5, kLaneEndLx);
 
     // =======================================================================
     // 난이도별 코스 (초급 / 중급 / 상급). 참고 강의의 챕터 구성만 따르고 지형은 상자로 단순화했다.
@@ -264,16 +263,11 @@ TestMap buildTestMap() {
             m.quickSpawns.push_back(static_cast<int>(m.spawns.size()) - 1);
         };
         constexpr double W = kCourseWidth;
-        // 코스 끝 지점. 코스 i 의 숫자 키 = quickSpawns[6 + i]
-        auto courseEnd = [&](int i, double cx0, double cx1, double cy0, double cy1) {
-            LaneEnd e;
-            e.box = AABB{{kCourseStartX + cx0, courseLo(i) + cy0, -10}, {kCourseStartX + cx1, courseLo(i) + cy1, 30}};
-            e.quick = 6 + i;
-            m.ends.push_back(e);
-        };
-        auto courseVia = [&](int i, double cx0, double cx1, double cy0, double cy1) {
-            m.ends.back().hasVia = true;
-            m.ends.back().via = AABB{{kCourseStartX + cx0, courseLo(i) + cy0, -10}, {kCourseStartX + cx1, courseLo(i) + cy1, 2000}};
+        // 코스 끝 지점: 코스 맨 끝 (막다른 벽이 있으면 그 벽 앞) 300u. 코스 i 의 숫자 키 = quickSpawns[6 + i]
+        auto courseEnd = [&](int i, double cx1) {
+            const AABB pad{{kCourseStartX + cx1 - kEndDepth, courseLo(i), 0}, {kCourseStartX + cx1, courseLo(i) + W, kStripHeight}};
+            decor(pad, strip::kEnd);
+            m.ends.push_back({AABB{{pad.min.x, pad.min.y, -10}, {pad.max.x, pad.max.y, 30}}, 6 + i});
         };
         auto section = [&](int i, double cx0, double cx1, const char* combo) {
             m.sections.push_back({AABB{{kCourseStartX + cx0, courseLo(i), -100}, {kCourseStartX + cx1, courseLo(i) + W, 2000}}, combo});
@@ -316,8 +310,7 @@ TestMap buildTestMap() {
         section(B, 5750, 7000, "Tap Strafe");
         section(B, 7000, kCourseLen, "Wall Bounce");
         addCourse(B, "Course: Beginner");
-        courseEnd(B, 7150, 7250, 40, W - 40);  // 끝 벽에서 튕겨 돌아온 금색 띠
-        courseVia(B, 7330, 7450, 0, W);
+        courseEnd(B, 7450);  // 끝 벽(cx 7450) 앞
 
         // ---- [중급] 논 슬라이딩 벽 점프 → 180도 벽 점프 → 옆 탭스(90도) → 180도 탭스 ----
         constexpr int I = 1;
@@ -356,10 +349,7 @@ TestMap buildTestMap() {
         section(I, 3100, 6100, "Side Tap (90)");
         section(I, 6100, kCourseLen, "180 Tap Strafe");
         addCourse(I, "Course: Intermediate");
-        courseEnd(I, 6400, 6900, 40, 440);      // 180도 탭스: 오른쪽으로 돌았을 때
-        courseVia(I, 6700, 6900, 560, 840);
-        courseEnd(I, 6400, 6900, 960, W - 40);  // 왼쪽으로 돌았을 때
-        courseVia(I, 6700, 6900, 560, 840);
+        courseEnd(I, kCourseLen);
 
         // ---- [상급] 연속 탭스: 한 번 뛰어서 왼쪽 → 오른쪽 (엇갈린 벽 두 쌍) ----
         constexpr int A = 2;
@@ -391,7 +381,7 @@ TestMap buildTestMap() {
         paint(A, 6350, 7000, W * 0.5 + 140, W - 40, strip::kGoal);
         section(A, -200, kCourseLen, "Chain Tap (L > R)");
         addCourse(A, "Course: Advanced");
-        courseEnd(A, 6350, 7000, W * 0.5 + 140, W - 40);
+        courseEnd(A, kCourseLen);
     }
     // =======================================================================
     // 테스트 구역

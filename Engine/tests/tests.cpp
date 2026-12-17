@@ -1195,7 +1195,8 @@ game::MoveTracker playCombo(const game::Combo& c, const std::vector<double>& ste
                     case game::Key::A: right = t.release ? 0.0 : -1.0; break;
                     case game::Key::Ctrl: crouch = !t.release; break;
                     case game::Key::Shift: in.sprintToggle = true; break;
-                    case game::Key::Space: in.jump = true; break;
+                    case game::Key::Space:
+                    case game::Key::WheelDown: in.jump = true; break;
                     case game::Key::WheelUp: pulse = true; break;
                     case game::Key::MouseLeft: turnRate = t.release ? 0.0 : std::numbers::pi; break;
                     case game::Key::MouseRight: turnRate = t.release ? 0.0 : -std::numbers::pi; break;
@@ -1217,6 +1218,14 @@ game::MoveTracker playCombo(const game::Combo& c, const std::vector<double>& ste
 std::vector<double> idealTimes(const game::Combo& c) {
     std::vector<double> t;
     for (const game::ComboStep& s : c.steps) t.push_back(s.time);
+    return t;
+}
+
+/// 슬라이딩 버니합: 달리기·슬라이드·첫 점프(앞 3칸)는 이상적인 시각, 착지 점프 칸은 창의 앞 끝(late = false) 또는 뒤 끝
+std::vector<double> hopEdges(const game::Combo& c, bool late) {
+    std::vector<double> t;
+    for (std::size_t i = 0; i < c.steps.size(); ++i)
+        t.push_back(i < 3 ? c.steps[i].time : (late ? c.steps[i].windowEnd() : c.steps[i].windowStart()));
     return t;
 }
 
@@ -1264,14 +1273,10 @@ TEST("트레이너: 점프 슬라이드 Ctrl 창 - 착지 뒤에 누르면 점�
     CHECK(playCombo(c, {0.0, jump, ctrl.windowEnd() + 4 * DT}, 2.5).count(game::Move::JumpSlide) == 0, "after landing");
 }
 
-TEST("트레이너: 버니합 Space 창 - 창 양 끝에서도 착지 틱 점프가 된다") {
+TEST("트레이너: 슬라이딩 버니합 휠 다운 창 - 창 양 끝에서도 착지 틱 점프가 된다") {
     const auto combos = game::buildCombos(CFG);
     const game::Combo& c = comboOf(combos, game::Move::BunnyHop);
-    std::vector<double> early{0.0}, late{0.0};
-    for (std::size_t i = 1; i < c.steps.size(); ++i) {
-        early.push_back(c.steps[i].windowStart());
-        late.push_back(c.steps[i].windowEnd());
-    }
+    const std::vector<double> early = hopEdges(c, false), late = hopEdges(c, true);
     CHECK(playCombo(c, idealTimes(c), 3.5).count(game::Move::BunnyHop) == 3, "ideal=%d",
           playCombo(c, idealTimes(c), 3.5).count(game::Move::BunnyHop));
     CHECK(playCombo(c, early, 3.5).count(game::Move::BunnyHop) == 3, "early=%d", playCombo(c, early, 3.5).count(game::Move::BunnyHop));
@@ -1287,11 +1292,7 @@ TEST("트레이너: 240Hz 로 다시 만든 창도 물리와 맞는다 (슬라�
     CHECK(playCombo(sj, {0.0, ctrl, sj.steps[2].windowStart()}, 2.0, cfg).count(game::Move::SlideJump) == 1, "sj start");
     CHECK(playCombo(sj, {0.0, ctrl, sj.steps[2].windowEnd()}, 2.0, cfg).count(game::Move::SlideJump) == 1, "sj end");
     const game::Combo& bh = comboOf(combos, game::Move::BunnyHop);
-    std::vector<double> early{0.0}, late{0.0};
-    for (std::size_t i = 1; i < bh.steps.size(); ++i) {
-        early.push_back(bh.steps[i].windowStart());
-        late.push_back(bh.steps[i].windowEnd());
-    }
+    const std::vector<double> early = hopEdges(bh, false), late = hopEdges(bh, true);
     CHECK(playCombo(bh, early, 3.5, cfg).count(game::Move::BunnyHop) == 3, "bhop early=%d", playCombo(bh, early, 3.5, cfg).count(game::Move::BunnyHop));
     CHECK(playCombo(bh, late, 3.5, cfg).count(game::Move::BunnyHop) == 3, "bhop late=%d", playCombo(bh, late, 3.5, cfg).count(game::Move::BunnyHop));
 }
@@ -1494,7 +1495,6 @@ TEST("끝 지점: 레인 6개 + 코스 3개 모두 있고, 서 있을 수 있는
         CHECK(world.isFree(c, hull), "끝 지점 %d 이 벽 속", e.quick + 1);
         const Vec3 s = m.spawns[static_cast<std::size_t>(m.quickSpawns[static_cast<std::size_t>(e.quick)])].pos;
         CHECK(!game::inBox(e.box, s), "출발점이 이미 끝 지점 %d 안", e.quick + 1);
-        if (e.hasVia) CHECK(!game::inBox(e.via, s), "출발점이 via 안 (%d)", e.quick + 1);
     }
     for (int i = 0; i < 9; ++i) CHECK(has[i], "%d 번 끝 지점 없음", i + 1);
 }

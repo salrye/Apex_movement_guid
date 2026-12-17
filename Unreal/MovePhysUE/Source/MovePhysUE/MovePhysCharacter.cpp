@@ -57,13 +57,18 @@ void AMovePhysCharacter::BeginPlay()
 	LoadSettings();  // 물리 틱 속도도 여기서 정해진다 → 트레이너 커맨드는 그 뒤에 만든다
 	RebuildTrainerCombos();
 	RespawnAt(0);
-	EnterMapTest();  // 바로 맵에서 시작 (트레이너는 Backspace)
-	int32 StartQuick = 0;  // 명령줄 -MovePhysQuick=N : 숫자 키 N 위치에서 시작 (화면 확인용)
+	// 시작 화면 = 무빙 트레이너 (맵은 트레이너에서 Enter, 또는 명령줄 -MovePhysQuick=N 으로 숫자 키 N 위치에서 바로 시작)
+	int32 StartQuick = 0;
 	const std::vector<int>& StartSpawns = AMovePhysTestMap::Shared().quickSpawns;
 	if (FParse::Value(FCommandLine::Get(), TEXT("MovePhysQuick="), StartQuick) && StartQuick >= 1 &&
 	    StartQuick <= static_cast<int32>(StartSpawns.size()))
 	{
+		EnterMapTest();
 		RespawnAt(StartSpawns[static_cast<size_t>(StartQuick - 1)]);
+	}
+	else
+	{
+		EnterTrainer();
 	}
 
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -86,7 +91,6 @@ void AMovePhysCharacter::RespawnAt(int32 Index)
 	Movement->Respawn(Spawns[Index].Feet);
 	Tracker.reset();
 	InputLog.clear();
-	LaneEndViaPassed.Init(false, static_cast<int32>(AMovePhysTestMap::Shared().ends.size()));
 	LaneEndNextSpawn = -1;
 }
 
@@ -513,7 +517,7 @@ void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 	}
 	if (LaneEndNextSpawn >= 0 && PC->WasInputKeyJustPressed(EKeys::Enter))
 	{
-		RespawnAt(LaneEndNextSpawn);  // 끝 지점에서 Enter = 다음 무빙 레인
+		RespawnAt(LaneEndNextSpawn);  // 맵 끝에서 Enter = 다음 맵
 	}
 	// 구역 선택: 1~6 = 레인 (1 = 슬라이드 세 구간 레인), 7~9 = 코스 초급·중급·상급,
 	// [ / ] = 이전 / 다음 구역 (레인 안 구간 출발점·테스트 구역 포함 전체 순환)
@@ -615,20 +619,15 @@ void AMovePhysCharacter::Tick(float DeltaSeconds)
 	if (const movephys::Player* P = Movement->GetPlayer())
 	{
 		CurrentGuide = AMovePhysTestMap::Shared().guideAt(P->pos);
-		// 끝 지점 (금색 띠) 에 서 있으면: R = 처음부터, Enter = 다음 무빙
+		// 맵 맨 끝 (하늘색 띠) 에 서 있으면: R = 처음부터, Enter = 다음 맵
 		const game::TestMap& Map = AMovePhysTestMap::Shared();
 		const std::vector<int>& Quick = Map.quickSpawns;
-		LaneEndViaPassed.SetNum(static_cast<int32>(Map.ends.size()));
 		LaneEndNextSpawn = -1;
-		for (int32 i = 0; i < LaneEndViaPassed.Num(); ++i)
+		for (int32 i = 0; i < static_cast<int32>(Map.ends.size()); ++i)
 		{
 			const game::LaneEnd& E = Map.ends[static_cast<size_t>(i)];
-			if (E.hasVia && game::inBox(E.via, P->pos))
-			{
-				LaneEndViaPassed[i] = true;
-			}
 			if (LaneEndNextSpawn < 0 && !bTrainerMode && P->onGround && game::inBox(E.box, P->pos) &&
-			    (!E.hasVia || LaneEndViaPassed[i]) && !Quick.empty())
+			    !Quick.empty())
 			{
 				LaneEndNextSpawn = Quick[static_cast<size_t>((E.quick + 1) % static_cast<int>(Quick.size()))];
 			}

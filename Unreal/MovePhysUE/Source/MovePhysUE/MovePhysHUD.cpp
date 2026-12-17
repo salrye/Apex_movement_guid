@@ -156,7 +156,7 @@ void AMovePhysHUD::DrawHUD()
 		DrawCenteredText(TEXT("[E] 집라인 잡기"), FLinearColor::Yellow, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.5f + 40.0f, Big, 1.2f);
 	}
 
-	// 레인·코스 끝 지점: 처음부터 / 다음 무빙
+	// 맵 맨 끝 (하늘색 띠): 처음부터 / 다음 맵
 	const int32 NextSpawn = Pawn->GetLaneEndNextSpawn();
 	const TArray<FMovePhysSpawnPoint> Spawns = AMovePhysTestMap::GetSpawnPoints();
 	if (Spawns.IsValidIndex(NextSpawn))
@@ -166,7 +166,7 @@ void AMovePhysHUD::DrawHUD()
 		DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.6f), Cx - 330.0f, Py - 10.0f, 660.0f, 104.0f);
 		DrawCenteredText(TEXT("도착!"), FLinearColor(1.0f, 0.85f, 0.25f), Cx, Py, Big, 1.6f);
 		DrawCenteredText(TEXT("R  처음부터 다시"), FLinearColor::White, Cx, Py + 40.0f, Small, 1.4f);
-		DrawCenteredText(FString::Printf(TEXT("Enter  다음 무빙: %s"),
+		DrawCenteredText(FString::Printf(TEXT("Enter  다음 맵: %s"),
 		                                 *MovePhysKo::Text(TCHAR_TO_UTF8(*Spawns[NextSpawn].Name))),
 		                 FLinearColor(0.5f, 1.0f, 0.6f), Cx, Py + 66.0f, Small, 1.4f);
 	}
@@ -491,7 +491,7 @@ void AMovePhysHUD::DrawTopLeftMenu(const AMovePhysCharacter& Pawn)
 		TEXT("7-9                 코스: 초급 / 중급 / 상급"),
 		TEXT("[ / ]               이전 / 다음 구역 (레인 안 구간 출발점 포함)"),
 		TEXT("R                   여기서 다시 시작"),
-		TEXT("Enter               (금색 끝 지점에서) 다음 무빙으로"),
+		TEXT("Enter               (맵 맨 끝 하늘색 띠에서) 다음 맵으로"),
 		TEXT("V / T / P           3인칭 / 슬로 x0.25 / 일시정지"),
 		TEXT("F2                  물리 틱 속도"),
 		TEXT("F8                  메뉴 (마우스 감도)"),
@@ -570,7 +570,41 @@ void AMovePhysHUD::DrawTrainerMenu(const game::Trainer& T)
 	const float Avail = Canvas->ClipY - 70.0f - ListTop - 3.0f * HeaderH;
 	const float RowH = FMath::Clamp(Avail / static_cast<float>(FMath::Max<size_t>(T.menuItemCount(), 1)), 34.0f, 60.0f);
 	const float NameScale = RowH >= 50.0f ? 1.35f : 1.15f;
-	float RowY = ListTop;
+	// 화면에 다 안 들어가면 목록을 스크롤한다 (선택한 칸이 늘 보이게)
+	const float ListBottom = Canvas->ClipY - 60.0f;
+	float Total = 0.0f;
+	float SelBottom = 0.0f;
+	{
+		bool bTier = false;
+		game::Tier Prev = game::Tier::Beginner;
+		for (size_t i = 0; i < T.menuItemCount(); ++i)
+		{
+			if (i < T.combos().size() && (!bTier || T.combos()[i].tier != Prev))
+			{
+				bTier = true;
+				Prev = T.combos()[i].tier;
+				Total += HeaderH;
+			}
+			Total += RowH;
+			if (T.selection() == i)
+			{
+				SelBottom = Total;
+			}
+		}
+	}
+	const float ViewH = ListBottom - ListTop;
+	const float Scroll = Total <= ViewH ? 0.0f : FMath::Clamp(SelBottom - ViewH + RowH, 0.0f, Total - ViewH);
+	auto Visible = [&](float Top, float H) { return Top >= ListTop - 1.0f && Top + H <= ListBottom + 1.0f; };
+	if (Scroll > 0.0f)
+	{
+		DrawText(TEXT("위에 더 있음 (위 화살표)"), Dim, X + W - 220, ListTop - 24, Small, 1.1f);
+	}
+	if (Total - Scroll > ViewH + 1.0f)
+	{
+		DrawText(TEXT("아래에 더 있음 (아래 화살표)"), Dim, X + W - 220, ListBottom - 4, Small, 1.1f);
+	}
+
+	float RowY = ListTop - Scroll;
 	bool bHasTier = false;
 	game::Tier LastTier = game::Tier::Beginner;
 	for (size_t i = 0; i < T.menuItemCount(); ++i)
@@ -579,13 +613,25 @@ void AMovePhysHUD::DrawTrainerMenu(const game::Trainer& T)
 		{
 			bHasTier = true;
 			LastTier = T.combos()[i].tier;
-			DrawRect(FLinearColor(0.3f, 0.32f, 0.4f, 1.0f), X - 10, RowY + HeaderH * 0.5f + 2, W + 20, 1.5f);
-			const FLinearColor TierColor = LastTier == game::Tier::Beginner       ? FLinearColor(0.45f, 0.85f, 0.5f)
-			                               : LastTier == game::Tier::Intermediate ? FLinearColor(1.0f, 0.75f, 0.3f)
-			                                                                      : FLinearColor(1.0f, 0.4f, 0.4f);
-			DrawRect(FLinearColor(0.04f, 0.05f, 0.07f, 1.0f), X - 4, RowY + 2, 150, HeaderH - 6);
-			DrawText(MovePhysKo::Text(game::tierName(LastTier)), TierColor, X + 4, RowY + 4, Small, 1.25f);
-			RowY += HeaderH;
+			if (!Visible(RowY, HeaderH))
+			{
+				RowY += HeaderH;
+			}
+			else
+			{
+				DrawRect(FLinearColor(0.3f, 0.32f, 0.4f, 1.0f), X - 10, RowY + HeaderH * 0.5f + 2, W + 20, 1.5f);
+				const FLinearColor TierColor = LastTier == game::Tier::Beginner       ? FLinearColor(0.45f, 0.85f, 0.5f)
+				                               : LastTier == game::Tier::Intermediate ? FLinearColor(1.0f, 0.75f, 0.3f)
+				                                                                      : FLinearColor(1.0f, 0.4f, 0.4f);
+				DrawRect(FLinearColor(0.04f, 0.05f, 0.07f, 1.0f), X - 4, RowY + 2, 150, HeaderH - 6);
+				DrawText(MovePhysKo::Text(game::tierName(LastTier)), TierColor, X + 4, RowY + 4, Small, 1.25f);
+				RowY += HeaderH;
+			}
+		}
+		if (!Visible(RowY, RowH))
+		{
+			RowY += RowH;
+			continue;
 		}
 		const bool bSel = T.selection() == i;
 		if (bSel)

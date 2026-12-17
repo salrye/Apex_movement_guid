@@ -111,7 +111,6 @@ private:
 	game::InputLog InputLog;
 	int32 CurrentGuide = -1;
 	int32 LaneEndNextSpawn = -1;
-	TArray<bool> LaneEndViaPassed;  // 끝 지점마다: 출발 뒤 via 를 지났는가 (월 바운스: 벽까지 갔다 왔는가)
 	double RealTime = 0.0;
 	double WheelUpFlash = 0.0;    // 휠은 "누르고 있는" 상태가 없으므로 굴린 뒤 잠깐 켜 둔다
 	double WheelDownFlash = 0.0;

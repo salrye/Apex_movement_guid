@@ -23,6 +23,7 @@ namespace
 	const FLinearColor SolidGray(0.6f, 0.6f, 0.6f);
 	const FLinearColor LavaGray(0.08f, 0.08f, 0.08f);  // 용암(빠지면 안 되는 구역) 자리: 거의 검정
 	const FLinearColor RopeYellow(1.0f, 0.8f, 0.05f);   // 집라인 줄: 회색 맵에서 잘 보이게 노랑
+	const FLinearColor EndBlue(0.25f, 0.65f, 1.0f);     // 맵 맨 끝 (R 처음부터 / Enter 다음 맵)
 
 	// 격자 재질(MI_BaseGrid_WUV) 의 텍스처 반복 크기 (cm). 엔진 기본값은 16 / 32
 	constexpr float GridOverlaySizeCm = 100.0f;  // 진한 격자 선 무늬 (1m)
@@ -95,13 +96,15 @@ void AMovePhysTestMap::Build()
 		// 장식 블록 중 얇은 것 = 바닥 색 띠, 두꺼운 것 = 집라인 기둥 같은 실제 물체
 		const bool bFlatDecor = B.kind == game::BlockKind::Decor && Size.z <= 3.0;
 		const bool bLava = B.color.r == 110 && B.color.g == 25 && B.color.b == 25;  // map.cpp kLavaColor
-		if (bShapesOnly && bFlatDecor && !bLava)
+		const bool bEnd = B.color.r == game::strip::kEnd.r && B.color.g == game::strip::kEnd.g && B.color.b == game::strip::kEnd.b;
+		if (bShapesOnly && bFlatDecor && !bLava && !bEnd)
 		{
 			continue;  // 안내용 색 띠: 형태에는 영향 없음
 		}
 		const FVector SizeCm(Size.x * UnitToCm, Size.y * UnitToCm, Size.z * UnitToCm);
 		const FLinearColor Color = !bShapesOnly                       ? ToLinear(B.color)
 		                           : bLava                            ? LavaGray  // 착지하면 안 되는 곳은 남김
+		                           : bEnd                             ? EndBlue
 		                           : B.kind == game::BlockKind::Floor ? FloorGray
 		                                                              : SolidGray;
 		AddBlock(ToUnreal(Center), SizeCm, FRotator::ZeroRotator, Color, B.kind != game::BlockKind::Decor);

@@ -52,8 +52,6 @@ inline bool inBox(const movephys::AABB& b, const movephys::Vec3& p) {
 /// 레인/코스의 끝 지점: 여기 서면 "처음부터 / 다음 무빙" 안내를 띄운다
 struct LaneEnd {
     movephys::AABB box;        // 발 위치가 이 안에 있고 땅에 서 있으면 도착
-    bool hasVia = false;       // true = 출발 뒤 via 를 먼저 지나야 도착으로 친다 (예: 벽에 닿고 튕겨 돌아오기)
-    movephys::AABB via{};
     int quick = 0;             // 이 레인의 quickSpawns 번호 (다음 무빙 = quick + 1)
 };
 
@@ -64,6 +62,7 @@ inline constexpr Rgba kCrouch{240, 150, 40, 255};   // 주황: 웅크리기 / �
 inline constexpr Rgba kJump{230, 60, 60, 255};      // 빨강: 점프 (Space / 휠 다운)
 inline constexpr Rgba kWall{200, 90, 220, 255};     // 보라: 벽에 닿기
 inline constexpr Rgba kGoal{250, 210, 60, 255};     // 금색: 도착 지점
+inline constexpr Rgba kEnd{90, 200, 250, 255};    // 하늘색: 맵 끝 (R 처음부터 / Enter 다음 맵)
 inline constexpr const char* kLegend = "Floor: green = sprint  orange = crouch/slide  red = jump  purple = wall  gold = goal";
 }  // namespace strip
 

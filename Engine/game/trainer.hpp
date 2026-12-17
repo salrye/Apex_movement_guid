@@ -110,6 +110,7 @@ struct ComboTimings {
     double air = 0.0;    // 평지에서 점프 → 착지까지 걸리는 시간
     double tick = 0.0;   // 물리 한 틱
     std::vector<double> hopLands;  // 0초에 점프하고 착지할 때마다 바로 다시 뛸 때, 착지 시각 3개 (버니합)
+    std::vector<double> slideHopLands;  // 같은데 Ctrl 을 계속 누르고 (슬라이딩 버니합: 웅크린 채 착지)
 };
 /// 넓은 평지에서 물리 한 틱을 진행하는 함수 (엔진을 어떻게 링크했는지는 호출하는 쪽이 정한다: Unreal 은 플러그인 함수)
 using FlatTick = std::function<void(movephys::Player&, const movephys::Input&)>;
