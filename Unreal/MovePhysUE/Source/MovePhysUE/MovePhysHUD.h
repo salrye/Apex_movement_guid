@@ -38,7 +38,6 @@ private:
 	void DrawTrainer(const class AMovePhysCharacter& Pawn);
 	void DrawTrainerMenu(const game::Trainer& T);
 	void DrawTrainerCommand(const class AMovePhysCharacter& Pawn, const game::Trainer& T);
-	void DrawTrainerRhythm(const class AMovePhysCharacter& Pawn, const game::Trainer& T);
 	/// 지금 누르고 있는 키 한 줄
 	void DrawKeyStrip(const class AMovePhysCharacter& Pawn, float CenterX, float Y);
 	/// 사용자가 누른 키 묶음: [W + Shift] >0.42s> [Ctrl] ... (Now >= 0 이면 오래된 것은 흐리게)

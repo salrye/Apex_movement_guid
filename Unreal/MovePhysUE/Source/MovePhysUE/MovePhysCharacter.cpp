@@ -501,14 +501,15 @@ void AMovePhysCharacter::HandleKeys(APlayerController* PC, float DeltaSeconds)
 	{
 		RespawnAt(SpawnIndex);
 	}
-	// 구역 선택: 1~9·0 = 가이드맵 1~10, 가이드맵 11·테스트 구역은 [ / ] = 이전 / 다음 구역 (전체 순환)
-	const FKey AreaKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
-	                         EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero};
-	for (int32 i = 0; i < UE_ARRAY_COUNT(AreaKeys); ++i)
+	// 구역 선택: 1~6 = 레인 (1 = 슬라이드 세 구간 레인), 7~9 = 코스 초급·중급·상급,
+	// [ / ] = 이전 / 다음 구역 (레인 안 구간 출발점·테스트 구역 포함 전체 순환)
+	const FKey AreaKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
+	const std::vector<int>& Quick = AMovePhysTestMap::Shared().quickSpawns;
+	for (int32 i = 0; i < UE_ARRAY_COUNT(AreaKeys) && i < static_cast<int32>(Quick.size()); ++i)
 	{
 		if (PC->WasInputKeyJustPressed(AreaKeys[i]))
 		{
-			RespawnAt(i);
+			RespawnAt(Quick[static_cast<size_t>(i)]);
 		}
 	}
 	const int32 AreaCount = AMovePhysTestMap::GetSpawnPoints().Num();

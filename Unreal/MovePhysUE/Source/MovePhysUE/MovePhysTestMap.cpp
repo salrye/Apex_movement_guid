@@ -21,6 +21,7 @@ namespace
 	// 형태만 보기 (bShapesOnly) 일 때의 회색: 바닥은 어둡게, 벽·턱·경사로는 밝게 해서 구분
 	const FLinearColor FloorGray(0.35f, 0.35f, 0.35f);
 	const FLinearColor SolidGray(0.6f, 0.6f, 0.6f);
+	const FLinearColor LavaGray(0.08f, 0.08f, 0.08f);  // 용암(빠지면 안 되는 구역) 자리: 거의 검정
 
 	// 격자 재질(MI_BaseGrid_WUV) 의 텍스처 반복 크기 (cm). 엔진 기본값은 16 / 32
 	constexpr float GridOverlaySizeCm = 100.0f;  // 진한 격자 선 무늬 (1m)
@@ -62,6 +63,7 @@ void AMovePhysTestMap::AddBlock(const FVector& CenterCm, const FVector& SizeCm, 
 	// 기본 큐브는 한 변 100cm, 중심 기준
 	Mesh->SetWorldTransform(FTransform(Rotation, CenterCm, SizeCm / 100.0));
 	Mesh->SetCollisionProfileName(bCollision ? TEXT("BlockAll") : TEXT("NoCollision"));
+	Mesh->SetCastShadow(false);  // 맵 블록은 그림자를 드리우지 않음 (형태만 보기)
 	if (GridMaterial)
 	{
 		UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(GridMaterial, this);
@@ -87,14 +89,18 @@ void AMovePhysTestMap::Build()
 	// 1) raylib 샌드박스와 같은 블록들 (movephys 좌표의 상자 → Unreal 큐브)
 	for (const game::MapBlock& B : Shared().blocks)
 	{
-		if (bShapesOnly && B.kind == game::BlockKind::Decor)
-		{
-			continue;  // 바닥 색 띠: 충돌 없는 장식이라 형태에는 영향 없음
-		}
 		const movephys::Vec3 Center = (B.box.min + B.box.max) * 0.5;
 		const movephys::Vec3 Size = B.box.max - B.box.min;
+		// 장식 블록 중 얇은 것 = 바닥 색 띠, 두꺼운 것 = 집라인 기둥 같은 실제 물체
+		const bool bFlatDecor = B.kind == game::BlockKind::Decor && Size.z <= 3.0;
+		const bool bLava = B.color.r == 110 && B.color.g == 25 && B.color.b == 25;  // map.cpp kLavaColor
+		if (bShapesOnly && bFlatDecor && !bLava)
+		{
+			continue;  // 안내용 색 띠: 형태에는 영향 없음
+		}
 		const FVector SizeCm(Size.x * UnitToCm, Size.y * UnitToCm, Size.z * UnitToCm);
 		const FLinearColor Color = !bShapesOnly                       ? ToLinear(B.color)
+		                           : bLava                            ? LavaGray  // 착지하면 안 되는 곳은 남김
 		                           : B.kind == game::BlockKind::Floor ? FloorGray
 		                                                              : SolidGray;
 		AddBlock(ToUnreal(Center), SizeCm, FRotator::ZeroRotator, Color, B.kind != game::BlockKind::Decor);

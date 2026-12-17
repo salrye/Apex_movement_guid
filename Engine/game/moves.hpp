@@ -23,13 +23,11 @@ enum class Move {
     WallBounce,
     ZipJump,
     VerticalZip,
-    ZipEntry,
     ZipSuperJump,
-    ZipCrouch,
     TapStrafe,
     Superglide
 };
-inline constexpr std::size_t kMoveCount = 13;
+inline constexpr std::size_t kMoveCount = 11;
 
 inline std::size_t index(Move m) { return static_cast<std::size_t>(m); }
 
@@ -69,8 +67,6 @@ public:
     static constexpr std::size_t kMaxEvents = 6;
     /// 착지했을 때 이 이상 빨라졌으면 에어 스트레이프 성공으로 본다 (u/s)
     static constexpr double kStrafeMinGain = 15.0;
-    /// 줄을 잡을 때 기본 줄 속도보다 이만큼 빨라야 "줄로 뛰어들기" 성공 (u/s)
-    static constexpr double kZipEntryMinGain = 30.0;
     /// 한 번 체공 중 탭 스트레이프로 꺾은 각도 합이 이 이상이면 "탭 스트레이프" 성공 (도)
     static constexpr double kTapStrafeMinTurn = 40.0;
 

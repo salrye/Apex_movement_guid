@@ -51,9 +51,8 @@ constexpr double kGuideX0 = kHalf + 64.0;
 constexpr double kLaneStartX = kGuideX0 + 140.0;  // 레인 출발점 (lx = 0)
 constexpr double kLaneWidth = 600.0;
 constexpr double kLanePitch = 640.0;  // 레인 + 칸막이 간격
-constexpr double kLaneY0 = -3600.0;  // 레인 11개: y -3600 ~ 3440
-constexpr int kLaneCount = 11;
-constexpr double kZipEntryGoal = 1820.0;  // [9] 줄로 뛰어들기: 용암 끝 = 금색 시작 (lx)
+constexpr double kLaneY0 = -3600.0;  // 레인 6개: y -3600 ~ 200
+constexpr int kLaneCount = 6;
 constexpr double kDividerHeight = 420.0;  // 수직 집라인 턱(280) 위에서 점프해도 못 넘는 높이
 constexpr double kStripHeight = 2.0;  // 바닥 색 띠 두께 (충돌 없음)
 constexpr double kCeilingZ = 56.0;    // 터널 천장: 선 키(72)는 못 들어가고 웅크린 키(48)는 통과
@@ -92,7 +91,7 @@ TestMap buildTestMap() {
     solid(AABB::fromSize(kCourseEastX, -kHalf, 0, 64, 2 * kHalf, 512), kWallColor);
 
     // =======================================================================
-    // 가이드맵: 레인 11개. 모두 +x 방향으로 달린다. 바닥 색 띠 = 그 자리에서 할 입력
+    // 가이드맵: 레인 6개, 가이드 8개 (레인 0 에 3개를 이어 붙임). 모두 +x 방향으로 달린다. 바닥 색 띠 = 그 자리에서 할 입력
     // =======================================================================
     struct Lane {
         double yLo, yHi;
@@ -115,12 +114,22 @@ TestMap buildTestMap() {
         const Lane l = lane(i);
         solid(AABB{{kLaneStartX + lx0, l.yLo + yOff0, z0}, {kLaneStartX + lx1, l.yLo + yOff1, z1}}, c);
     };
-    auto addGuide = [&](int i, Move target, const char* name) {
+    // 가이드맵 하나 = 레인 i 의 lx [origin, regionEnd) 구간. 출발점(스폰)은 구간 시작 바로 앞.
+    // 한 레인에 구간을 여러 개 이어 붙이면, 달리는 위치에 따라 HUD 의 목표 무빙이 바뀐다 (guideAt)
+    auto addGuide = [&](int i, Move target, const char* name, double origin = 0.0, double regionEnd = -1.0) {
         const Lane l = lane(i);
-        m.guides.push_back({target, name, AABB{{kGuideX0, l.yLo, -100}, {kEastX, l.yHi, 2000}}});
-        m.spawns.push_back({std::string("Guide: ") + name, {kLaneStartX - 60, (l.yLo + l.yHi) * 0.5, 0}, 0.0,
+        const double x0 = origin == 0.0 ? kGuideX0 : kLaneStartX + origin - 140.0;
+        const double x1 = regionEnd < 0.0 ? kEastX : kLaneStartX + regionEnd - 140.0;
+        m.guides.push_back({target, name, AABB{{x0, l.yLo, -100}, {x1, l.yHi, 2000}}});
+        m.spawns.push_back({std::string("Guide: ") + name, {kLaneStartX + origin - 60, (l.yLo + l.yHi) * 0.5, 0}, 0.0,
                             static_cast<int>(m.guides.size()) - 1});
+        if (origin == 0.0) m.quickSpawns.push_back(static_cast<int>(m.spawns.size()) - 1);  // 레인 첫 출발점 = 숫자 키
     };
+
+    // 레인 0: 슬라이드 → 슬라이드 점프 → 점프 슬라이드 를 한 레인에 이어 붙였다.
+    // 구간마다 출발점이 있고 (숫자 키 1 = 레인 처음, 구간 출발점은 [ / ]), 구간 안 좌표(lx)는 구간 출발점 기준이다
+    constexpr double kSecSlideJump = 1700.0;  // 슬라이드 구간(0~1500) 다음
+    constexpr double kSecJumpSlide = 3300.0;  // 슬라이드 점프 구간(1700~3100) 다음
 
     // [1] 슬라이드: 달려서 → 웅크리면 슬라이드 → 낮은 터널(천장 56u)을 미끄러져 통과
     strip(0, 0, 700, strip::kSprint);
@@ -128,53 +137,60 @@ TestMap buildTestMap() {
     block(0, 1000, 1300, 0, kLaneWidth, kCeilingZ, 140, kObstacleColor);
     strip(0, 1000, 1300, strip::kCrouch);
     strip(0, 1300, 1500, strip::kGoal);
-    addGuide(0, Move::Slide, "Slide");
+    addGuide(0, Move::Slide, "Slide", 0.0, kSecSlideJump);
 
     // [2] 슬라이드 점프: 주황 띠에서 슬라이드 → 바로 빨간 띠에서 점프 → 허들(40u)과 용암 띠를 넘어 금색에 착지.
     //     슬라이드는 마찰로 금방 느려지므로 슬라이드 시작 직후에 점프해야 멀리 간다
-    strip(1, 0, 700, strip::kSprint);
-    strip(1, 700, 800, strip::kCrouch);
-    strip(1, 800, 880, strip::kJump);
-    block(1, 950, 990, 0, kLaneWidth, 0, 40, kObstacleColor);
-    strip(1, 990, 1080, kLavaColor);
-    strip(1, 1080, 1400, strip::kGoal);
-    addGuide(1, Move::SlideJump, "Slide Jump");
+    {
+        constexpr double o = kSecSlideJump;
+        strip(0, o + 0, o + 700, strip::kSprint);
+        strip(0, o + 700, o + 800, strip::kCrouch);
+        strip(0, o + 800, o + 880, strip::kJump);
+        block(0, o + 950, o + 990, 0, kLaneWidth, 0, 40, kObstacleColor);
+        strip(0, o + 990, o + 1080, kLavaColor);
+        strip(0, o + 1080, o + 1400, strip::kGoal);
+        addGuide(0, Move::SlideJump, "Slide Jump", o, kSecJumpSlide);
+    }
 
     // [3] 점프 슬라이드: 빨간 띠에서 점프 → 공중에서 Ctrl → 주황 띠에 웅크린 채 착지 → 터널로 미끄러진다
-    strip(2, 0, 700, strip::kSprint);
-    strip(2, 700, 800, strip::kJump);
-    strip(2, 950, 1100, strip::kCrouch);
-    block(2, 1100, 1600, 0, kLaneWidth, kCeilingZ, 140, kObstacleColor);
-    strip(2, 1100, 1600, strip::kCrouch);
-    strip(2, 1600, 1800, strip::kGoal);
-    addGuide(2, Move::JumpSlide, "Jump Slide");
-
-    // [4] 에어 스트레이프: 정면이 벽으로 막혀 있고 왼쪽(+y)으로만 빠져나갈 수 있다.
-    //     점프 후 W 를 떼고 A + 마우스 왼쪽으로 공중에서 휘어 금색 띠(왼쪽)에 착지
-    strip(3, 0, 500, strip::kSprint);
-    strip(3, 500, 600, strip::kJump);
-    block(3, 750, 790, 0, 380, 0, kDividerHeight, kObstacleColor);
     {
-        const Lane l = lane(3);
-        decor(AABB{{kLaneStartX + 900, l.yLo + 380, 0}, {kLaneStartX + 1150, l.yHi - 20, kStripHeight}}, strip::kGoal);
+        constexpr double o = kSecJumpSlide;
+        strip(0, o + 0, o + 700, strip::kSprint);
+        strip(0, o + 700, o + 800, strip::kJump);
+        strip(0, o + 950, o + 1100, strip::kCrouch);
+        block(0, o + 1100, o + 1600, 0, kLaneWidth, kCeilingZ, 140, kObstacleColor);
+        strip(0, o + 1100, o + 1600, strip::kCrouch);
+        strip(0, o + 1600, o + 1800, strip::kGoal);
+        addGuide(0, Move::JumpSlide, "Jump Slide", o);
     }
-    addGuide(3, Move::AirStrafe, "Air Strafe");
+
+    // [4] 에어 스트레이프: 정면 가운데가 벽으로 막혀 있고 왼쪽·오른쪽 틈(각 220u)으로 빠져나갈 수 있다.
+    //     점프 후 W 를 떼고 A + 마우스 왼쪽 (또는 D + 마우스 오른쪽) 으로 공중에서 휘어 그쪽 금색 띠에 착지
+    strip(1, 0, 500, strip::kSprint);
+    strip(1, 500, 600, strip::kJump);
+    block(1, 750, 790, 220, 380, 0, kDividerHeight, kObstacleColor);
+    {
+        const Lane l = lane(1);
+        decor(AABB{{kLaneStartX + 900, l.yLo + 380, 0}, {kLaneStartX + 1150, l.yHi - 20, kStripHeight}}, strip::kGoal);  // 왼쪽
+        decor(AABB{{kLaneStartX + 900, l.yLo + 20, 0}, {kLaneStartX + 1150, l.yLo + 220, kStripHeight}}, strip::kGoal);  // 오른쪽
+    }
+    addGuide(1, Move::AirStrafe, "Air Strafe");
 
     // [5] 버니합: 슬라이드 점프 후, 빨간 띠마다 착지 순간 점프 (휠 다운 연타)
-    strip(4, 0, 500, strip::kSprint);
-    strip(4, 500, 700, strip::kCrouch);
-    for (int k = 0; k < 10; ++k) strip(4, 950 + 300.0 * k, 1010 + 300.0 * k, strip::kJump);
-    strip(4, 3800, 4000, strip::kGoal);
-    addGuide(4, Move::BunnyHop, "Bunny Hop");
+    strip(2, 0, 500, strip::kSprint);
+    strip(2, 500, 700, strip::kCrouch);
+    for (int k = 0; k < 10; ++k) strip(2, 950 + 300.0 * k, 1010 + 300.0 * k, strip::kJump);
+    strip(2, 3800, 4000, strip::kGoal);
+    addGuide(2, Move::BunnyHop, "Bunny Hop");
 
     // [6] 월 바운스: 슬라이드 점프로 벽에 붙고(보라 띠 위 공중), 벽에 닿은 상태에서 점프 → 뒤로 튕겨 금색 띠에 착지
-    strip(5, 0, 600, strip::kSprint);
-    strip(5, 600, 700, strip::kCrouch);
-    strip(5, 700, 800, strip::kGoal);
-    strip(5, 800, 880, strip::kJump);
-    strip(5, 900, 1000, strip::kWall);
-    block(5, 1000, 1060, 0, kLaneWidth, 0, kDividerHeight, strip::kWall);
-    addGuide(5, Move::WallBounce, "Wall Bounce");
+    strip(3, 0, 600, strip::kSprint);
+    strip(3, 600, 700, strip::kCrouch);
+    strip(3, 700, 800, strip::kGoal);
+    strip(3, 800, 880, strip::kJump);
+    strip(3, 900, 1000, strip::kWall);
+    block(3, 1000, 1060, 0, kLaneWidth, 0, kDividerHeight, strip::kWall);
+    addGuide(3, Move::WallBounce, "Wall Bounce");
 
     // 줄과 양 끝 기둥 (기둥은 장식: 충돌 없음)
     auto rope = [&](Vec3 a, Vec3 b) {
@@ -182,73 +198,28 @@ TestMap buildTestMap() {
         for (const Vec3& e : {a, b}) decor(AABB{{e.x - 3, e.y - 3, 0}, {e.x + 3, e.y + 3, e.z + 6}}, kRopePoleColor);
     };
 
-    // [7] 집라인 점프: 빨간 띠에서 점프해 줄을 잡고(E) 낮은 벽(90u) 위를 타고 간다.
-    //     줄 끝 직전 빨간 띠(벽 윗면)에서 점프하면 줄 속도를 그대로 들고 용암을 넘어 금색에 착지.
-    //     점프 없이 줄 끝까지 가면 용암에 떨어진다
+    // [7] 수직 집라인: 보라 띠(줄 아래)에서 E → 위로 올라가 높이 280 턱 위 금색 띠에 내린다 (턱 쪽을 보고 있기)
     {
-        const Lane l = lane(6);
+        const Lane l = lane(4);
         const double cy = (l.yLo + l.yHi) * 0.5;
-        strip(6, 0, 400, strip::kSprint);
-        strip(6, 400, 480, strip::kJump);
-        block(6, 700, 1900, 0, kLaneWidth, 0, 90, kLaneWallColor);
-        decor(AABB{{kLaneStartX + 1780, l.yLo + 40, 90}, {kLaneStartX + 1900, l.yHi - 40, 90 + kStripHeight}}, strip::kJump);
-        strip(6, 1900, 2180, kLavaColor);
-        strip(6, 2180, 2600, strip::kGoal);
-        rope({kLaneStartX + 440, cy, 200}, {kLaneStartX + 1900, cy, 175});  // 살짝 내리막 (경사 집라인)
-        addGuide(6, Move::ZipJump, "Zipline Jump");
-    }
-
-    // [8] 수직 집라인: 보라 띠(줄 아래)에서 E → 위로 올라가 높이 280 턱 위 금색 띠에 내린다 (턱 쪽을 보고 있기)
-    {
-        const Lane l = lane(7);
-        const double cy = (l.yLo + l.yHi) * 0.5;
-        strip(7, 0, 500, strip::kSprint);
-        strip(7, 500, 600, strip::kWall);
-        block(7, 600, 1200, 0, kLaneWidth, 0, 280, kObstacleColor);
+        strip(4, 0, 500, strip::kSprint);
+        strip(4, 500, 600, strip::kWall);
+        block(4, 600, 1200, 0, kLaneWidth, 0, 280, kObstacleColor);
         decor(AABB{{kLaneStartX + 700, l.yLo + 40, 280}, {kLaneStartX + 1000, l.yHi - 40, 280 + kStripHeight}}, strip::kGoal);
         rope({kLaneStartX + 560, cy, 10}, {kLaneStartX + 560, cy, 390});
-        addGuide(7, Move::VerticalZip, "Vertical Zipline");
+        addGuide(4, Move::VerticalZip, "Vertical Zipline");
     }
 
-    // [9] 줄로 뛰어들기: 슬라이드 점프로 날아가며 줄을 잡으면 속도가 얹힌다. 줄은 오르막이고 끝 위는 낮은 지붕이라
-    //     점프로 내려도 높이 뜨지 못한다 → 들고 온 속도로만 용암을 넘을 수 있다
+    // [8] 슈퍼 점프: 줄 바로 앞에 높이 200 발판. 잡자마자(0.1초 안) 점프해야 발판 위에 올라간다
     {
-        const Lane l = lane(8);
+        const Lane l = lane(5);
         const double cy = (l.yLo + l.yHi) * 0.5;
-        strip(8, 0, 500, strip::kSprint);
-        strip(8, 500, 600, strip::kCrouch);
-        strip(8, 600, 680, strip::kJump);
-        rope({kLaneStartX + 720, cy, 170}, {kLaneStartX + 1300, cy, 400});
-        block(8, 1100, 1400, 0, kLaneWidth, 415, 470, kLaneWallColor);  // 줄 끝 위 지붕
-        strip(8, 1300, kZipEntryGoal, kLavaColor);
-        strip(8, kZipEntryGoal, kZipEntryGoal + 300, strip::kGoal);
-        addGuide(8, Move::ZipEntry, "Zip Entry");
-    }
-
-    // [10] 슈퍼 점프: 줄 바로 앞에 높이 200 발판. 잡자마자(0.1초 안) 점프해야 발판 위에 올라간다
-    {
-        const Lane l = lane(9);
-        const double cy = (l.yLo + l.yHi) * 0.5;
-        strip(9, 0, 1100, strip::kSprint);
-        strip(9, 1150, 1230, strip::kJump);
+        strip(5, 0, 1100, strip::kSprint);
+        strip(5, 1150, 1230, strip::kJump);
         rope({kLaneStartX + 1300, cy, 170}, {kLaneStartX + 1600, cy, 170});
-        block(9, 1650, 2100, 0, kLaneWidth, 0, 200, kObstacleColor);
+        block(5, 1650, 2100, 0, kLaneWidth, 0, 200, kObstacleColor);
         decor(AABB{{kLaneStartX + 1700, l.yLo + 40, 200}, {kLaneStartX + 2050, l.yHi - 40, 200 + kStripHeight}}, strip::kGoal);
-        addGuide(9, Move::ZipSuperJump, "Zipline Superjump");
-    }
-
-    // [11] 집 크라우치: 긴 줄 아래 용암 위에 금색 착지 칸 3개. 칸 약 225u 앞에서 Ctrl 로 떨어진다
-    {
-        const Lane l = lane(10);
-        const double cy = (l.yLo + l.yHi) * 0.5;
-        strip(10, 0, 400, strip::kSprint);
-        strip(10, 400, 480, strip::kJump);
-        rope({kLaneStartX + 440, cy, 170}, {kLaneStartX + 2800, cy, 170});
-        strip(10, 600, 2900, kLavaColor);
-        for (const double pad : {1000.0, 1700.0, 2400.0}) {
-            decor(AABB{{kLaneStartX + pad, l.yLo + 40, 0}, {kLaneStartX + pad + 150, l.yHi - 40, kStripHeight + 0.5}}, strip::kGoal);
-        }
-        addGuide(10, Move::ZipCrouch, "Zip Crouch");
+        addGuide(5, Move::ZipSuperJump, "Zipline Superjump");
     }
 
     // =======================================================================
@@ -269,6 +240,7 @@ TestMap buildTestMap() {
         };
         auto addCourse = [&](int i, const char* name) {
             m.spawns.push_back({name, {kCourseStartX - 60, courseLo(i) + kCourseWidth * 0.5, 0}, 0.0});
+            m.quickSpawns.push_back(static_cast<int>(m.spawns.size()) - 1);
         };
         constexpr double W = kCourseWidth;
         auto section = [&](int i, double cx0, double cx1, const char* combo) {
@@ -292,13 +264,14 @@ TestMap buildTestMap() {
         paint(B, 3400, 3600, 40, W - 40, strip::kCrouch);
         for (int k = 0; k < 6; ++k) paint(B, 3850 + 300.0 * k, 3910 + 300.0 * k, 40, W - 40, strip::kJump);
         paint(B, 5500, 5700, 40, W - 40, strip::kGoal);
-        // 탭 스트레이프: 오른쪽(cy 0~1000)을 막는 벽. 왼쪽 뒤 금색에 내린다
-        paint(B, 5800, 6300, 40, 900, strip::kSprint);
-        paint(B, 6300, 6400, 40, 900, strip::kCrouch);
-        paint(B, 6400, 6480, 40, 900, strip::kJump);
-        box(B, 6700, 6740, 0, 1000, 0, kCourseWallHeight, kObstacleColor);
-        paint(B, 6740, 7000, 40, 1000, kLavaColor);
-        paint(B, 6740, 7000, 1000, W - 40, strip::kGoal);
+        // 탭 스트레이프: 가운데(cy 250~1150)를 막는 벽. 왼쪽이든 오른쪽이든 틈(각 250u)으로 돌아 벽 뒤 금색에 내린다
+        paint(B, 5800, 6300, 350, 1050, strip::kSprint);
+        paint(B, 6300, 6400, 350, 1050, strip::kCrouch);
+        paint(B, 6400, 6480, 350, 1050, strip::kJump);
+        box(B, 6700, 6740, 250, 1150, 0, kCourseWallHeight, kObstacleColor);
+        paint(B, 6740, 7000, 250, 1150, kLavaColor);
+        paint(B, 6740, 7000, 40, 250, strip::kGoal);      // 오른쪽
+        paint(B, 6740, 7000, 1150, W - 40, strip::kGoal);  // 왼쪽
         // 벽 점프 (슬라이드 점프로 벽에 붙어 점프): 코스 끝 벽
         paint(B, 7000, 7150, 40, W - 40, strip::kCrouch);
         paint(B, 7150, 7250, 40, W - 40, strip::kGoal);
@@ -335,12 +308,15 @@ TestMap buildTestMap() {
         paint(I, 4400, 4480, 1040, W - 40, strip::kJump);
         box(I, 5200, 6100, 400, W, 0, kCourseWallHeight, kLaneWallColor);
         paint(I, 5200, 5800, 40, 360, strip::kGoal);
-        // 180도 탭스(왼쪽): 오른쪽 통로 끝에서 얇은 칸막이 끝을 돌아 왼쪽 통로로 되돌아온다
-        box(I, 6100, 6900, 500, 540, 0, kCourseWallHeight, kLaneWallColor);  // 끝(cx 6900)은 빨간 띠 바로 앞: 뛰자마자 돈다
-        paint(I, 6100, 6700, 40, 460, strip::kSprint);
-        paint(I, 6700, 6800, 40, 460, strip::kCrouch);
-        paint(I, 6800, 6880, 40, 460, strip::kJump);
-        paint(I, 6300, 6900, 580, W - 40, strip::kGoal);
+        // 180도 탭스(왼쪽 또는 오른쪽): 가운데 통로(cy 520~880)를 달려, 양옆 얇은 칸막이 중 하나의 끝을 돌아
+        // 그쪽 바깥 통로로 되돌아온다. 칸막이는 옆 탭스 출구(오른쪽 통로)에서 가운데로 옮겨 갈 자리를 두고 cx 6350 부터
+        box(I, 6350, 6900, 480, 520, 0, kCourseWallHeight, kLaneWallColor);  // 오른쪽 칸막이. 끝(cx 6900)은 빨간 띠 바로 앞
+        box(I, 6350, 6900, 880, 920, 0, kCourseWallHeight, kLaneWallColor);  // 왼쪽 칸막이
+        paint(I, 6250, 6700, 560, 840, strip::kSprint);
+        paint(I, 6700, 6800, 560, 840, strip::kCrouch);
+        paint(I, 6800, 6880, 560, 840, strip::kJump);
+        paint(I, 6400, 6900, 40, 440, strip::kGoal);       // 오른쪽으로 돌았을 때
+        paint(I, 6400, 6900, 960, W - 40, strip::kGoal);   // 왼쪽으로 돌았을 때
         section(I, -200, 1800, "Wall Jump (no slide)");
         section(I, 1800, 3100, "180 Wall Jump");
         section(I, 3100, 6100, "Side Tap (90)");

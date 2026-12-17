@@ -1,5 +1,5 @@
 // 무브먼트 테스트용 맵. raylib 샌드박스와 Unreal 이 같은 정의를 쓴다.
-//  - 가이드맵: 기술 하나씩 연습하는 레인 11개 (바닥 색 띠로 입력 순서를 표시)
+//  - 가이드맵: 기술 하나씩 연습하는 구간 8개 (레인 6개, 첫 레인에 슬라이드 3종을 이어 붙임. 바닥 색 띠로 입력 순서를 표시)
 //  - 테스트 구역: 엔진 기능(계단, 턱, 터널, 얇은 벽, 기둥)을 눈으로 확인하는 곳
 //  - 난이도별 코스 3개 (초급 / 중급 / 상급): 가이드맵 동쪽. 스폰 이름 "Course: Beginner" 등
 #pragma once
@@ -31,7 +31,7 @@ struct SpawnPoint {
     int guide = -1;    // 가이드맵이면 TestMap::guides 의 번호
 };
 
-/// 가이드맵 하나 = 목표 기술 하나를 연습하는 레인
+/// 가이드맵 하나 = 목표 기술 하나를 연습하는 구간 (레인 전체, 또는 레인의 일부 구간)
 struct GuideArea {
     Move target;
     std::string name;
@@ -56,7 +56,9 @@ inline constexpr const char* kLegend = "Floor: green = sprint  orange = crouch/s
 
 struct TestMap {
     std::vector<MapBlock> blocks;
-    std::vector<SpawnPoint> spawns;   // 가이드맵이 먼저 (숫자 키 1~9·0 = 가이드맵 1~10, 나머지는 [ ])
+    std::vector<SpawnPoint> spawns;   // 가이드맵이 먼저, 그다음 코스, 테스트 구역 ([ / ] 로 전부 순환)
+    /// 숫자 키 1~9 로 가는 출발점 (spawns 의 번호): 레인마다 첫 출발점, 그다음 코스 초급·중급·상급
+    std::vector<int> quickSpawns;
     std::vector<GuideArea> guides;
     std::vector<movephys::Zipline> ziplines;  // 충돌 없음. 물리 월드에 함께 넘긴다
     std::vector<CourseSection> sections;      // 난이도별 코스의 구간

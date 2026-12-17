@@ -47,10 +47,21 @@ struct Token {
     Key key;
     bool release = false;  // true = 떼기
     bool hold = false;     // 누른 뒤 다음 칸을 다 누를 때까지 누르고 있어야 한다
+    bool anySide = false;  // 좌우 아무 쪽이나: A 는 D, Mouse L 은 Mouse R 도 된다 ("A/D", "Mouse L/R" 로 표시)
 };
 
+/// 좌우 짝 키 (A ↔ D, Mouse L ↔ Mouse R). 짝이 없으면 그대로
+Key mirrorKey(Key k);
+/// 좌우 쪽: A, Mouse L = -1 (왼쪽), D, Mouse R = +1 (오른쪽), 나머지 = 0
+int keySide(Key k);
+/// 토큰 키에 이 키가 해당하는가 (Space ← 휠 다운, anySide 면 반대쪽 키도).
+/// side 가 0 이 아니면 anySide 토큰은 그쪽 키만 된다 (한 시도 안에서 A 를 골랐으면 마우스도 L 만)
+bool tokenKeyIs(const Token& t, Key k, int side = 0);
+/// "A", "A/D", "Mouse L/R"
+std::string tokenKeyName(const Token& t);
+
 /// Space 토큰은 휠 다운으로도 된다 (Apex 처럼 점프를 휠에 묶은 경우)
-bool tokenMatches(const Token& t, const KeyEvent& e);
+bool tokenMatches(const Token& t, const KeyEvent& e, int side = 0);
 
 /// 커맨드 한 칸 = 함께 누르는 키들 + 타이밍 창
 struct ComboStep {
@@ -181,6 +192,8 @@ private:
     std::size_t step_ = 0;
     std::vector<std::vector<bool>> done_;
     std::array<bool, kKeyCount> down_{};
+    int side_ = 0;          // 이번 시도에 고른 쪽 (-1 왼쪽, +1 오른쪽, 0 아직). 좌우 아무 쪽 토큰은 이쪽만 된다
+    bool wrongMouse_ = false;  // 고른 쪽 반대로 마우스를 돌렸다 (멈췄을 때 이유로 알려 준다)
     std::string failReason_;
     std::vector<KeyEvent> keys_;
     double lastInput_ = 0.0;
@@ -189,77 +202,17 @@ private:
     int attemptCount_ = 0;
 };
 
-// ---------------------------------------------------------------------------
-// 2단계: 리듬 판정
-// ---------------------------------------------------------------------------
-
-enum class Grade : std::uint8_t { None, Perfect, Good, Early, Late, Miss };
-const char* gradeName(Grade g);
-inline bool isHit(Grade g) { return g == Grade::Perfect || g == Grade::Good; }
-
-struct TokenResult {
-    Grade grade = Grade::None;
-    bool hasOffset = false;
-    double offset = 0.0;   // 게임 시간 기준, 이상적인 시각과의 차이 (+ = 늦음)
-};
-
-/// 리듬 시도 한 번
-class RhythmRun {
-public:
-    /// rate: 재생 속도 (1 = 실제, 0.3 = 슬로 모션). 첫 칸 전에 kLeadReal 초(실제 시간)의 준비 시간이 있다.
-    void start(const Combo* combo, double now, double rate, const std::array<bool, kKeyCount>& held = {});
-    void onKey(const KeyEvent& e);
-    void update(double now);
-
-    /// 게임 시간 (커맨드 시작 = 0). 슬로 모션이면 실제 시간보다 느리게 흐른다
-    double gameTime(double now) const { return (now - startReal_ - kLeadReal) * rate_; }
-    double rate() const { return rate_; }
-    bool running() const { return combo_ != nullptr; }
-    bool finished() const { return finished_; }
-    bool success() const;
-    double finishTime() const { return finishReal_; }
-    const Combo* combo() const { return combo_; }
-    const TokenResult& result(std::size_t step, std::size_t token) const { return results_[step][token]; }
-    /// 칸 하나의 결과 = 가장 나쁜 토큰
-    Grade stepGrade(std::size_t step) const;
-
-    /// 이번 시도에 누른 키 (게임 시간으로 바꾼 것)
-    struct Mark {
-        Key key;
-        bool down;
-        double gameTime;
-    };
-    const std::vector<Mark>& marks() const { return marks_; }
-
-    static constexpr double kLeadReal = 1.6;     // 시작 전 준비 시간 (실제 초)
-    static constexpr double kMargin = 0.25;      // 창 밖 이만큼까지는 "이르다/늦다"로 알려준다 (게임 초)
-    static constexpr double kPerfect = 0.035;    // 이상적인 시각에서 이 안이면 PERFECT (게임 초, 60Hz 약 2틱)
-    static constexpr double kTail = 0.35;        // 마지막 창이 끝난 뒤 결과까지 (게임 초)
-
-private:
-    const Combo* combo_ = nullptr;
-    double startReal_ = 0.0;
-    double rate_ = 1.0;
-    bool finished_ = false;
-    double finishReal_ = 0.0;
-    std::vector<std::vector<TokenResult>> results_;
-    std::vector<std::vector<double>> hitTimes_;
-    std::vector<Mark> marks_;
-    std::array<bool, kKeyCount> down_{};  // 지금 누르고 있는 키 (마우스 = 돌리는 중)
-};
-
 /// 미리 누르고 있어도 되는 토큰: 마우스 방향, 또는 일찍 눌러도 되는 칸의 hold 키 (예: 달리기 칸의 W)
 bool heldCounts(const ComboStep& s, const Token& t);
 
 // ---------------------------------------------------------------------------
-// 트레이너 전체 흐름 (메뉴 → 커맨드 → 리듬 → 맵 테스트 요청)
+// 트레이너 전체 흐름 (메뉴 → 커맨드 → 맵 테스트 요청)
 // ---------------------------------------------------------------------------
 
 class Trainer {
 public:
-    enum class Screen { Menu, Command, Rhythm };
+    enum class Screen { Menu, Command };
     enum class Nav { Up, Down, Enter, Back };
-    enum class Stage { Slow, Real };
 
     explicit Trainer(std::vector<Combo> combos = {});
 
@@ -272,7 +225,7 @@ public:
     void onKey(const KeyEvent& e);
     void update(double now);
 
-    /// 메뉴에서 "MAP TEST" 를 고르거나 실제 속도 리듬 중 Enter → true 를 한 번 돌려준다
+    /// 메뉴에서 "MAP TEST" 를 고르거나 커맨드 화면에서 Enter → true 를 한 번 돌려준다
     bool takeMapTestRequest();
 
     Screen screen() const { return screen_; }
@@ -284,33 +237,19 @@ public:
     std::size_t currentIndex() const { return current_; }
 
     const CommandCheck& command() const { return command_; }
-    const RhythmRun& rhythm() const { return rhythm_; }
-    Stage stage() const { return stage_; }
-    int slowAttempts() const { return progress_[current_].slowAttempts; }
 
     struct MoveProgress {
-        int commandOk = 0;     // 1단계 순서 맞춘 횟수
-        int slowAttempts = 0;  // 슬로 모션 리듬 시도 (kSlowAttempts 가 되면 실제 속도로)
-        int rhythmTries = 0;   // 실제 속도 리듬 시도
-        int rhythmHits = 0;    // 실제 속도 리듬 성공
-        int streak = 0;        // 연속 성공
-        int bestStreak = 0;
-        bool practiced = false;  // 실제 속도 리듬을 한 번이라도 끝냄 → 맵 테스트에 커맨드 표시
+        int commandOk = 0;       // 커맨드 순서를 맞춘 횟수
+        bool practiced = false;  // 커맨드를 한 번이라도 맞춤 → 맵 테스트에 커맨드 표시
     };
     const MoveProgress& progress(std::size_t i) const { return progress_[i]; }
     bool practiced(Move m) const;
     int practicedCount() const;
 
-    /// 슬로 모션 단계: 시도 n(0부터)의 재생 속도. 0.25 에서 시작해 조금씩 빨라진다
-    static double slowRate(int attempt);
-    static constexpr int kSlowAttempts = 10;      // 슬로 모션 최소 시행 횟수 (이후 자동으로 실제 속도)
-    static constexpr int kCommandGoal = 3;        // 1단계 권장 성공 횟수
-    static constexpr double kResultShow = 1.8;    // 리듬 결과를 보여주는 시간 (실제 초)
+    static constexpr int kCommandGoal = 3;  // 권장 성공 횟수
 
 private:
     void openCommand(std::size_t i);
-    void openRhythm(double now);
-    void startRhythmAttempt(double now);
 
     std::vector<Combo> combos_;
     std::vector<MoveProgress> progress_;
@@ -318,9 +257,6 @@ private:
     std::size_t selection_ = 0;
     std::size_t current_ = 0;
     CommandCheck command_;
-    RhythmRun rhythm_;
-    Stage stage_ = Stage::Slow;
-    bool recorded_ = false;  // 이번 리듬 시도 결과를 기록했나
     std::array<bool, kKeyCount> keysDown_{};  // 지금 누르고 있는 키 (화면을 옮겨도 이어진다)
     bool mapTestRequest_ = false;
     int lastCommandSuccess_ = 0;

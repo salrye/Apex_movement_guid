@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 
 namespace game {
@@ -26,22 +27,65 @@ const char* keyName(Key k) {
     return "?";
 }
 
+Key mirrorKey(Key k) {
+    switch (k) {
+        case Key::A: return Key::D;
+        case Key::D: return Key::A;
+        case Key::MouseLeft: return Key::MouseRight;
+        case Key::MouseRight: return Key::MouseLeft;
+        default: return k;
+    }
+}
+
+int keySide(Key k) {
+    switch (k) {
+        case Key::A:
+        case Key::MouseLeft: return -1;
+        case Key::D:
+        case Key::MouseRight: return 1;
+        default: return 0;
+    }
+}
+
+bool tokenKeyIs(const Token& t, Key k, int side) {
+    if (t.anySide && (k == t.key || k == mirrorKey(t.key))) return side == 0 || keySide(k) == 0 || keySide(k) == side;
+    if (k == t.key) return true;
+    return !t.release && t.key == Key::Space && k == Key::WheelDown;
+}
+
+std::string tokenKeyName(const Token& t) {
+    if (!t.anySide || mirrorKey(t.key) == t.key) return keyName(t.key);
+    if (isMouse(t.key)) return "Mouse L/R";
+    return std::string(keyName(Key::A)) + "/" + keyName(Key::D);
+}
+
 bool heldCounts(const ComboStep& s, const Token& t) {
     if (t.release) return false;
     return isMouse(t.key) || (t.hold && !s.earlyFails);
 }
 
-bool tokenMatches(const Token& t, const KeyEvent& e) {
-    if (t.release) return !e.down && e.key == t.key;
+bool tokenMatches(const Token& t, const KeyEvent& e, int side) {
+    if (t.release) return !e.down && tokenKeyIs(t, e.key, side);
     if (!e.down) return false;
-    return e.key == t.key || (t.key == Key::Space && e.key == Key::WheelDown);
+    return tokenKeyIs(t, e.key, side);
 }
 
 namespace {
 
-bool sameKey(Key tokenKey, Key eventKey) {
-    return tokenKey == eventKey || (tokenKey == Key::Space && eventKey == Key::WheelDown);
+/// 지금 눌려 있는 토큰 키 (anySide 면 side 쪽만, side 가 0 이면 어느 쪽이든). 없으면 nullopt
+std::optional<Key> downKey(const std::array<bool, kKeyCount>& down, const Token& t, int side) {
+    if (down[index(t.key)] && tokenKeyIs(t, t.key, side)) return t.key;
+    const Key m = mirrorKey(t.key);
+    if (t.anySide && m != t.key && down[index(m)] && tokenKeyIs(t, m, side)) return m;
+    return std::nullopt;
 }
+
+/// anySide 토큰을 키 k 로 맞췄으면 이번 시도는 그쪽으로 고정한다 (A 를 골랐으면 마우스도 L)
+void lockSide(int& side, const Token& t, Key k) {
+    if (t.anySide && side == 0) side = keySide(k);
+}
+
+const char* sideName(int side) { return side < 0 ? "left (A + Mouse L)" : "right (D + Mouse R)"; }
 
 ComboStep makeStep(std::vector<Token> tokens, double time, double early, double late, bool earlyFails, const char* hint) {
     ComboStep s;
@@ -56,6 +100,8 @@ ComboStep makeStep(std::vector<Token> tokens, double time, double early, double 
 
 Token press(Key k, bool hold = false) { return Token{k, false, hold}; }
 Token release(Key k) { return Token{k, true, false}; }
+/// 좌우 아무 쪽이나 (A/D, Mouse L/R)
+Token pressAny(Key k, bool hold = false) { return Token{k, false, hold, true}; }
 
 /// 휠 업 칸 count 개: gap 간격으로 빈틈없이 이어진 창 (초당 1/gap 번 이상 굴리면 모든 칸에 하나씩 들어간다)
 void addTaps(Combo& c, double first, int count, double gap) {
@@ -169,10 +215,10 @@ std::vector<Combo> buildCombos(const MovementConfig& cfg, const ComboTimings& t)
         combos.push_back({Move::AirStrafe, "Air Strafe",
                           {sprint(),
                            makeStep({press(Key::Space)}, jumpAt, 0.08, 0.40, false, "jump"),
-                           makeStep({release(Key::W), press(Key::A, true)}, jumpAt + 0.12, 0.12 - k, 0.25, false,
-                                    "release W, hold A, turn mouse left")},
+                           makeStep({release(Key::W), pressAny(Key::A, true), pressAny(Key::MouseLeft)}, jumpAt + 0.12, 0.12 - k, 0.25, false,
+                                    "release W, hold A or D, turn the mouse the same way")},
                           {{R, "250 u/s"}, {jumpAt + A, "LAND"}},
-                          "Turn the mouse smoothly toward A. Turning too fast loses speed."});
+                          "Turn the mouse smoothly toward the A/D side. Turning too fast loses speed."});
     }
     {
         Combo c{Move::BunnyHop, "Bunny Hop",
@@ -194,7 +240,8 @@ std::vector<Combo> buildCombos(const MovementConfig& cfg, const ComboTimings& t)
                            makeStep({press(Key::Space)}, jumpAt, 0.10 - k, 0.25, true, "slide jump at the wall"),
                            makeStep({press(Key::Space)}, wallAt + 0.02, cfg.jumpBufferTime + 0.02,
                                     cfg.wallJumpGraceTime - 0.02, false, "jump as you touch the wall"),
-                           makeStep({release(Key::W)}, wallAt + 0.15, 0.10, 0.30, false, "release W, steer A/D")},
+                           makeStep({release(Key::W), pressAny(Key::A), pressAny(Key::MouseLeft)}, wallAt + 0.15, 0.10, 0.30, false,
+                                    "release W, steer: A or D + mouse the same way")},
                           {{R, "250 u/s"}, {slideAt, "SLIDE"}, {wallAt, "WALL"}},
                           "Up to 3 wall jumps per airtime. Speed along the wall is kept."});
     }
@@ -205,10 +252,10 @@ std::vector<Combo> buildCombos(const MovementConfig& cfg, const ComboTimings& t)
         Combo c{Move::TapStrafe, "Tap Strafe",
                 {sprint(), slide(0.25),
                  makeStep({press(Key::Space)}, jumpAt, 0.10 - k, 0.25, true, "slide jump"),
-                 makeStep({release(Key::W), press(Key::A, true), press(Key::MouseLeft)}, turnAt, 0.12 - k, 0.25, false,
-                          "in the air: release W, hold A, turn mouse left")},
+                 makeStep({release(Key::W), pressAny(Key::A, true), pressAny(Key::MouseLeft)}, turnAt, 0.12 - k, 0.25, false,
+                          "in the air: release W, hold A or D, turn the mouse the same way")},
                 {{R, "250 u/s"}, {slideAt, "SLIDE"}, {jumpAt + A, "LAND"}},
-                "Holding W does nothing: only NEW forward presses (Wheel up) turn you. Mouse and A the same way."};
+                "Holding W does nothing: only NEW forward presses (Wheel up) turn you. Mouse and A/D the same way."};
         addTaps(c, turnAt + 0.15, 4, 0.08);
         c.course = "Course: Beginner";
         combos.push_back(std::move(c));
@@ -271,8 +318,8 @@ std::vector<Combo> buildCombos(const MovementConfig& cfg, const ComboTimings& t)
         Combo c{Move::TapStrafe, "180 Tap Strafe",
                 {sprint(), slide(0.25),
                  makeStep({press(Key::Space)}, jumpAt, 0.10 - k, 0.25, true, "slide jump"),
-                 makeStep({release(Key::W), press(Key::A, true), press(Key::MouseLeft)}, turnAt, 0.12 - k, 0.25, false,
-                          "release W, hold A, turn mouse all the way around")},
+                 makeStep({release(Key::W), pressAny(Key::A, true), pressAny(Key::MouseLeft)}, turnAt, 0.12 - k, 0.25, false,
+                          "release W, hold A or D, turn the mouse all the way around")},
                 {{R, "250 u/s"}, {slideAt, "SLIDE"}, {jumpAt + A, "LAND"}},
                 "9 taps in one jump: roll the wheel fast (18+ per second) while the mouse turns 180."};
         addTaps(c, turnAt + 0.15, 9, 0.055);
@@ -310,7 +357,7 @@ std::string stepText(const ComboStep& s) {
     for (const Token& t : s.tokens) {
         if (!out.empty()) out += " + ";
         if (t.release) out += "release ";
-        out += keyName(t.key);
+        out += tokenKeyName(t);
     }
     return out;
 }
@@ -381,7 +428,7 @@ std::array<bool, kKeyCount> releaseKeysOf(const Combo& c, bool includeHolds) {
     std::array<bool, kKeyCount> out{};
     for (const ComboStep& s : c.steps)
         for (const Token& t : s.tokens)
-            if (t.release || (includeHolds && t.hold)) out[index(t.key)] = true;
+            if (t.release || (includeHolds && t.hold)) out[index(t.key)] = out[index(t.anySide ? mirrorKey(t.key) : t.key)] = true;
     return out;
 }
 
@@ -413,7 +460,7 @@ bool CommandCheck::stepDone(std::size_t i) const {
 bool CommandCheck::relevant(const KeyEvent& e) const {
     for (const ComboStep& s : combo_->steps)
         for (const Token& t : s.tokens)
-            if (sameKey(t.key, e.key)) return true;
+            if (tokenKeyIs(t, e.key)) return true;
     return false;
 }
 
@@ -441,7 +488,11 @@ void CommandCheck::applyHeld() {
     const ComboStep& cur = combo_->steps[step_];
     for (std::size_t j = 0; j < cur.tokens.size(); ++j) {
         const Token& t = cur.tokens[j];
-        if (heldCounts(cur, t) && down_[index(t.key)]) done_[step_][j] = true;
+        if (!heldCounts(cur, t)) continue;
+        if (const auto k = downKey(down_, t, side_)) {
+            done_[step_][j] = true;
+            lockSide(side_, t, *k);
+        }
     }
 }
 
@@ -462,6 +513,8 @@ void CommandCheck::onKey(const KeyEvent& e) {
         for (std::size_t i = 0; i < combo_->steps.size(); ++i) done_[i].assign(combo_->steps[i].tokens.size(), false);
         failReason_.clear();
         keys_.clear();
+        side_ = 0;
+        wrongMouse_ = false;
         ++attemptCount_;
         applyHeld();  // 예: W 를 누르고 있다가 Shift 로 시작
     }
@@ -474,11 +527,11 @@ void CommandCheck::onKey(const KeyEvent& e) {
 
     // 1) 지금 칸의 키
     for (std::size_t j = 0; j < cur.tokens.size(); ++j) {
-        if (done_[step_][j] || !tokenMatches(cur.tokens[j], e)) continue;
+        if (done_[step_][j] || !tokenMatches(cur.tokens[j], e, side_)) continue;
         if (cur.ordered) {
             for (std::size_t jj = 0; jj < j; ++jj) {
                 if (!done_[step_][jj]) {
-                    fail(std::string(keyName(e.key)) + " before " + keyName(cur.tokens[jj].key) + " - press " +
+                    fail(std::string(keyName(e.key)) + " before " + tokenKeyName(cur.tokens[jj]) + " - press " +
                              stepText(cur) + " in this order (together is OK)",
                          e.time);
                     return;
@@ -486,8 +539,21 @@ void CommandCheck::onKey(const KeyEvent& e) {
             }
         }
         done_[step_][j] = true;
+        lockSide(side_, cur.tokens[j], e.key);
         finishStepIfDone(e.time);
         return;
+    }
+    // 1-1) 고른 쪽의 반대 키: 키보드는 바로 실패, 마우스는 세지 않고 기억만 한다 (마우스는 1카운트만 흔들려도 방향이 바뀐다)
+    if (e.down && side_ != 0 && keySide(e.key) == -side_) {
+        for (std::size_t j = 0; j < cur.tokens.size(); ++j) {
+            if (done_[step_][j] || !tokenMatches(cur.tokens[j], e)) continue;
+            if (isMouse(e.key)) {
+                wrongMouse_ = true;
+                return;
+            }
+            fail(std::string(keyName(e.key)) + " is the other side - you chose " + sideName(side_) + ", keep the same side", e.time);
+            return;
+        }
     }
     if (isMouse(e.key)) return;  // 마우스는 순서 위반으로 보지 않는다 (시선은 늘 움직인다)
 
@@ -497,7 +563,7 @@ void CommandCheck::onKey(const KeyEvent& e) {
             const ComboStep& s = combo_->steps[stepIndex];
             for (std::size_t j = 0; j < s.tokens.size(); ++j) {
                 const Token& t = s.tokens[j];
-                if (t.hold && !t.release && t.key == e.key && done_[stepIndex][j]) return true;
+                if (t.hold && !t.release && tokenKeyIs(t, e.key, side_) && done_[stepIndex][j]) return true;
             }
             return false;
         };
@@ -520,163 +586,17 @@ void CommandCheck::onKey(const KeyEvent& e) {
 
 void CommandCheck::update(double now) {
     if (state_ == State::Running && now - lastInput_ > kTimeout) {
-        fail("stopped at step " + std::to_string(step_ + 1) + ": " + stepText(combo_->steps[step_]), now);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 2단계: 리듬
-// ---------------------------------------------------------------------------
-
-const char* gradeName(Grade g) {
-    switch (g) {
-        case Grade::None: return "";
-        case Grade::Perfect: return "PERFECT";
-        case Grade::Good: return "GOOD";
-        case Grade::Early: return "EARLY";
-        case Grade::Late: return "LATE";
-        case Grade::Miss: return "MISS";
-    }
-    return "";
-}
-
-void RhythmRun::start(const Combo* combo, double now, double rate, const std::array<bool, kKeyCount>& held) {
-    combo_ = combo;
-    startReal_ = now;
-    rate_ = rate;
-    finished_ = false;
-    finishReal_ = 0.0;
-    results_.assign(combo->steps.size(), {});
-    hitTimes_.assign(combo->steps.size(), {});
-    for (std::size_t i = 0; i < combo->steps.size(); ++i) {
-        results_[i].assign(combo->steps[i].tokens.size(), TokenResult{});
-        hitTimes_[i].assign(combo->steps[i].tokens.size(), 0.0);
-    }
-    marks_.clear();
-    down_ = held;
-}
-
-void RhythmRun::onKey(const KeyEvent& e) {
-    if (!combo_ || finished_) return;
-    const double tau = gameTime(e.time);
-    marks_.push_back({e.key, e.down, tau});
-    down_[index(e.key)] = e.down && e.key != Key::WheelUp && e.key != Key::WheelDown;
-    const auto& steps = combo_->steps;
-
-    // 1) 창 안 → 맞춤
-    for (std::size_t i = 0; i < steps.size(); ++i) {
-        const ComboStep& s = steps[i];
-        if (tau < s.windowStart() || tau > s.windowEnd()) continue;
-        for (std::size_t j = 0; j < s.tokens.size(); ++j) {
-            TokenResult& r = results_[i][j];
-            if (r.grade != Grade::None || !tokenMatches(s.tokens[j], e)) continue;
-            r.hasOffset = true;
-            r.offset = tau - s.time;
-            r.grade = std::abs(r.offset) <= kPerfect ? Grade::Perfect : Grade::Good;
-            hitTimes_[i][j] = tau;
-            if (s.ordered) {  // 앞 토큰보다 먼저 누름 → 실패 (같은 순간은 허용)
-                for (std::size_t jj = 0; jj < j; ++jj) {
-                    if (!isHit(results_[i][jj].grade)) {
-                        r.grade = Grade::Early;
-                        break;
-                    }
+        if (wrongMouse_) {
+            const ComboStep& cur = combo_->steps[step_];
+            for (std::size_t j = 0; j < cur.tokens.size(); ++j) {
+                if (!done_[step_][j] && cur.tokens[j].anySide && isMouse(cur.tokens[j].key)) {
+                    fail(std::string("turned the mouse the other way - you chose ") + sideName(side_) + ", turn the same way", now);
+                    return;
                 }
             }
-            return;
         }
+        fail("stopped at step " + std::to_string(step_ + 1) + ": " + stepText(combo_->steps[step_]), now);
     }
-    // 2) 창보다 조금 이르게
-    for (std::size_t i = 0; i < steps.size(); ++i) {
-        const ComboStep& s = steps[i];
-        if (tau >= s.windowStart() || tau < s.windowStart() - kMargin) continue;
-        for (std::size_t j = 0; j < s.tokens.size(); ++j) {
-            TokenResult& r = results_[i][j];
-            if (r.grade != Grade::None || !tokenMatches(s.tokens[j], e)) continue;
-            r.hasOffset = true;
-            r.offset = tau - s.time;
-            if (s.earlyFails) r.grade = Grade::Early;  // 아니면 기록만 (게임이 일찍 누른 입력을 받아 준다)
-            return;
-        }
-    }
-    // 3) 창이 끝난 직후 = 늦음
-    for (std::size_t i = 0; i < steps.size(); ++i) {
-        const ComboStep& s = steps[i];
-        if (tau <= s.windowEnd() || tau > s.windowEnd() + kMargin) continue;
-        for (std::size_t j = 0; j < s.tokens.size(); ++j) {
-            TokenResult& r = results_[i][j];
-            const bool open = r.grade == Grade::None || (r.grade == Grade::Miss && !r.hasOffset);
-            if (!open || !tokenMatches(s.tokens[j], e)) continue;
-            r.hasOffset = true;
-            r.offset = tau - s.time;
-            r.grade = Grade::Late;
-            return;
-        }
-    }
-}
-
-void RhythmRun::update(double now) {
-    if (!combo_ || finished_) return;
-    const double tau = gameTime(now);
-    // 미리 누르고 있어도 되는 키(마우스 방향, 달리기 칸의 W 등): 창 안에서 누르고 있으면 맞춤
-    for (std::size_t i = 0; i < combo_->steps.size(); ++i) {
-        const ComboStep& s = combo_->steps[i];
-        if (tau < s.windowStart() || tau > s.windowEnd()) continue;
-        for (std::size_t j = 0; j < s.tokens.size(); ++j) {
-            const Token& t = s.tokens[j];
-            TokenResult& r = results_[i][j];
-            if (!heldCounts(s, t) || r.grade != Grade::None || !down_[index(t.key)]) continue;
-            r.hasOffset = true;
-            r.offset = tau - s.time;
-            r.grade = std::abs(r.offset) <= kPerfect ? Grade::Perfect : Grade::Good;
-        }
-    }
-    double lastEnd = 0.0;
-    for (std::size_t i = 0; i < combo_->steps.size(); ++i) {
-        const ComboStep& s = combo_->steps[i];
-        lastEnd = std::max(lastEnd, s.windowEnd());
-        if (tau <= s.windowEnd()) continue;
-        for (TokenResult& r : results_[i]) {
-            if (r.grade != Grade::None) continue;
-            r.grade = (r.hasOffset && r.offset < 0.0) ? Grade::Early : Grade::Miss;
-        }
-    }
-    if (tau > lastEnd + kTail) {
-        finished_ = true;
-        finishReal_ = now;
-    }
-}
-
-Grade RhythmRun::stepGrade(std::size_t step) const {
-    auto rank = [](Grade g) {
-        switch (g) {
-            case Grade::Perfect: return 1;
-            case Grade::Good: return 2;
-            case Grade::Early:
-            case Grade::Late: return 3;
-            case Grade::Miss: return 4;
-            case Grade::None: return 0;
-        }
-        return 0;
-    };
-    Grade worst = Grade::None;
-    bool pending = false;
-    for (const TokenResult& r : results_[step]) {
-        if (r.grade == Grade::None) {
-            pending = true;
-            continue;
-        }
-        if (rank(r.grade) > rank(worst)) worst = r.grade;
-    }
-    if (pending && (worst == Grade::None || isHit(worst))) return Grade::None;
-    return worst;
-}
-
-bool RhythmRun::success() const {
-    if (!finished_) return false;
-    for (const auto& step : results_)
-        for (const TokenResult& r : step)
-            if (!isHit(r.grade)) return false;
-    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -690,12 +610,9 @@ void Trainer::setCombos(std::vector<Combo> combos) {
     progress_.resize(combos_.size());
     screen_ = Screen::Menu;
     command_.start(nullptr);
-    rhythm_ = RhythmRun{};
     current_ = std::min(current_, combos_.empty() ? std::size_t{0} : combos_.size() - 1);
     selection_ = std::min(selection_, menuItemCount() - 1);
 }
-
-double Trainer::slowRate(int attempt) { return std::min(0.25 + 0.05 * static_cast<double>(attempt), 0.70); }
 
 bool Trainer::practiced(Move m) const {
     for (std::size_t i = 0; i < combos_.size(); ++i)
@@ -722,19 +639,7 @@ void Trainer::openCommand(std::size_t i) {
     lastCommandSuccess_ = 0;
 }
 
-void Trainer::openRhythm(double now) {
-    screen_ = Screen::Rhythm;
-    stage_ = progress_[current_].slowAttempts >= kSlowAttempts ? Stage::Real : Stage::Slow;
-    startRhythmAttempt(now);
-}
-
-void Trainer::startRhythmAttempt(double now) {
-    const double rate = stage_ == Stage::Slow ? slowRate(progress_[current_].slowAttempts) : 1.0;
-    rhythm_.start(&combos_[current_], now, rate, keysDown_);
-    recorded_ = false;
-}
-
-void Trainer::onNav(Nav n, double now) {
+void Trainer::onNav(Nav n, double) {
     switch (screen_) {
         case Screen::Menu: {
             const std::size_t count = menuItemCount();
@@ -750,18 +655,7 @@ void Trainer::onNav(Nav n, double now) {
             break;
         }
         case Screen::Command:
-            if (n == Nav::Enter) openRhythm(now);
-            if (n == Nav::Back) screen_ = Screen::Menu;
-            break;
-        case Screen::Rhythm:
-            if (n == Nav::Enter) {
-                if (stage_ == Stage::Slow) {
-                    stage_ = Stage::Real;  // 슬로 모션 건너뛰기
-                    startRhythmAttempt(now);
-                } else {
-                    mapTestRequest_ = true;
-                }
-            }
+            if (n == Nav::Enter) mapTestRequest_ = true;
             if (n == Nav::Back) screen_ = Screen::Menu;
             break;
     }
@@ -770,42 +664,16 @@ void Trainer::onNav(Nav n, double now) {
 void Trainer::onKey(const KeyEvent& e) {
     keysDown_[index(e.key)] = e.down && e.key != Key::WheelUp && e.key != Key::WheelDown;
     if (screen_ == Screen::Command) command_.onKey(e);
-    if (screen_ == Screen::Rhythm) rhythm_.onKey(e);
 }
 
 void Trainer::update(double now) {
-    if (screen_ == Screen::Command) {
-        command_.update(now);
-        if (command_.successCount() != lastCommandSuccess_) {
-            progress_[current_].commandOk += command_.successCount() - lastCommandSuccess_;
-            lastCommandSuccess_ = command_.successCount();
-        }
-        return;
-    }
-    if (screen_ != Screen::Rhythm) return;
-
-    rhythm_.update(now);
-    if (!rhythm_.finished()) return;
-    MoveProgress& p = progress_[current_];
-    if (!recorded_) {
-        recorded_ = true;
-        if (stage_ == Stage::Slow) {
-            ++p.slowAttempts;
-        } else {
-            ++p.rhythmTries;
-            p.practiced = true;
-            if (rhythm_.success()) {
-                ++p.rhythmHits;
-                ++p.streak;
-                p.bestStreak = std::max(p.bestStreak, p.streak);
-            } else {
-                p.streak = 0;
-            }
-        }
-    }
-    if (now - rhythm_.finishTime() >= kResultShow) {
-        if (stage_ == Stage::Slow && p.slowAttempts >= kSlowAttempts) stage_ = Stage::Real;
-        startRhythmAttempt(now);
+    if (screen_ != Screen::Command) return;
+    command_.update(now);
+    if (command_.successCount() != lastCommandSuccess_) {
+        MoveProgress& p = progress_[current_];
+        p.commandOk += command_.successCount() - lastCommandSuccess_;
+        p.practiced = p.commandOk > 0;
+        lastCommandSuccess_ = command_.successCount();
     }
 }
 

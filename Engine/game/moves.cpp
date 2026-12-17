@@ -60,24 +60,12 @@ const std::array<MoveGuide, kMoveCount>& moveGuides() {
           "Look at the ledge while riding",
           "At the top you are pushed onto the ledge"},
          "Space mid-rope jumps off toward where you look."},
-        {Move::ZipEntry, "Zip Entry", true,
-         {"Sprint, slide jump toward the rope",
-          "Hold E in the air -> grab with speed",
-          "Speed over 200 u/s is added again",
-          "Ride to the end: fly over the lava"},
-         "Extra rope speed fades slowly (75 u/s per second)."},
         {Move::ZipSuperJump, "Zipline Superjump", true,
          {"Run, jump at the red strip",
           "Hold E -> grab the rope",
           "Space / Wheel down within 0.1s",
           "Look at the platform while jumping"},
          "Wheel down makes the timing easy. Grab->jump ms shows on screen."},
-        {Move::ZipCrouch, "Zip Crouch", true,
-         {"Jump, hold E -> ride",
-          "Watch the gold pads below",
-          "Ctrl ~225u before a pad -> drop",
-          "Land on the pad, jump + E to regrab"},
-         "You fly forward with rope speed after dropping."},
         {Move::TapStrafe, "Tap Strafe", true,
          {"Slide jump",
           "In air: release W, hold A (or D)",
@@ -180,12 +168,6 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
     // 집라인
     const int grabToJumpMs = static_cast<int>(std::lround(p.zipRideTime * 1000.0));
     switch (p.zipEvent) {
-        case movephys::ZipEvent::Attach:
-            if (!p.zipVertical && p.zipSpeed > cfg.ziplineSpeed + kZipEntryMinGain) {
-                std::snprintf(buf, sizeof buf, "ZIP ENTRY  %.0f u/s (+%.0f)", p.zipSpeed, p.zipSpeed - cfg.ziplineSpeed);
-                push(Move::ZipEntry, buf, time);
-            }
-            break;
         case movephys::ZipEvent::SuperJump:
             std::snprintf(buf, sizeof buf, "ZIPLINE SUPERJUMP  grab->jump %d ms", grabToJumpMs);
             push(Move::ZipSuperJump, buf, time);
@@ -198,10 +180,6 @@ void MoveTracker::onTick(const Player& p, const Input& in, double time, const Mo
                 std::snprintf(buf, sizeof buf, "ZIPLINE JUMP  %.0f u/s", speed);
             }
             push(Move::ZipJump, buf, time);
-            break;
-        case movephys::ZipEvent::Drop:
-            std::snprintf(buf, sizeof buf, "ZIP CROUCH  %.0f u/s", speed);
-            push(Move::ZipCrouch, buf, time);
             break;
         case movephys::ZipEvent::TopExit: push(Move::VerticalZip, "VERTICAL ZIPLINE  top", time); break;
         default: break;

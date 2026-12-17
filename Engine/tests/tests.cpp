@@ -704,15 +704,14 @@ LaneRun runLane(int guide, double seconds, const std::function<Input(const Playe
 }
 double laneX(const LaneRun& r, int guide) { return r.p.pos.x - (guideMap().spawns[static_cast<std::size_t>(guide)].pos.x + 60); }
 
-TEST("가이드맵: 11개 (슬라이드 ~ 수직 집라인, 줄로 뛰어들기, 슈퍼 점프, 집 크라우치)") {
+TEST("가이드맵: 8개 (슬라이드 3종은 한 레인, 그 뒤 에어 스트레이프 ~ 수직 집라인, 슈퍼 점프)") {
     const game::TestMap& m = guideMap();
-    const game::Move order[] = {game::Move::Slide,       game::Move::SlideJump, game::Move::JumpSlide,
-                                game::Move::AirStrafe,   game::Move::BunnyHop,  game::Move::WallBounce,
-                                game::Move::ZipJump,     game::Move::VerticalZip, game::Move::ZipEntry,
-                                game::Move::ZipSuperJump, game::Move::ZipCrouch};
-    CHECK(m.guides.size() == 11, "guides=%zu", m.guides.size());
+    const game::Move order[] = {game::Move::Slide,     game::Move::SlideJump, game::Move::JumpSlide,
+                                game::Move::AirStrafe, game::Move::BunnyHop,  game::Move::WallBounce,
+                                game::Move::VerticalZip, game::Move::ZipSuperJump};
+    CHECK(m.guides.size() == 8, "guides=%zu", m.guides.size());
     const BoxWorld world(m.solids());
-    for (std::size_t i = 0; i < 11; ++i) {
+    for (std::size_t i = 0; i < 8; ++i) {
         CHECK(m.guides[i].target == order[i], "guide %zu target", i);
         const game::SpawnPoint& s = m.spawns[i];
         CHECK(s.guide == static_cast<int>(i), "spawn %zu guide=%d", i, s.guide);
@@ -720,6 +719,12 @@ TEST("가이드맵: 11개 (슬라이드 ~ 수직 집라인, 줄로 뛰어들기,
         CHECK(world.isFree(s.pos, Hull{CFG.hullHalfWidth, CFG.standHeight}), "spawn %zu 이 벽 속", i);
     }
     CHECK(m.guideAt({0, 0, 0}) == -1, "테스트 구역이 가이드맵으로 판정됨");
+    // 슬라이드 3종은 같은 레인: 슬라이드 출발점에서 계속 +x 로 가면 목표 무빙이 슬라이드 → 슬라이드 점프 → 점프 슬라이드로 바뀐다
+    CHECK(m.spawns[0].pos.y == m.spawns[1].pos.y && m.spawns[1].pos.y == m.spawns[2].pos.y, "슬라이드 3종이 한 레인이 아님");
+    // lx = 레인 출발점 기준. 구간은 다음 구간 출발점(1700, 3300) 140u 앞에서 바뀐다
+    auto at = [&](double lx) { return m.guideAt(m.spawns[0].pos + Vec3{60 + lx, 0, 0}); };
+    CHECK(at(1500) == 0 && at(1600) == 1 && at(3100) == 1 && at(3200) == 2 && at(5000) == 2, "구간 경계: %d %d %d %d %d",
+          at(1500), at(1600), at(3100), at(3200), at(5000));
 }
 
 // ---------------------------------------------------------------------------
@@ -833,18 +838,34 @@ CourseRun tapBot(const char* course, double cx0, double cy0, double jumpCx,
     return r;
 }
 
-TEST("중급 코스: 180도 탭스로 칸막이 끝을 돌아 왼쪽 통로로 되돌아온다") {
+TEST("중급 코스: 180도 탭스로 칸막이 끝을 돌아 바깥 통로로 되돌아온다 (왼쪽, 오른쪽 둘 다)") {
     constexpr double pi = std::numbers::pi;
-    // 오른쪽 통로(cy 0~500)를 +x 로 → 칸막이(cy 500~540) 끝(cx 6900)을 왼쪽으로 돌아 -x 로.
+    // 가운데 통로(cy 520~880)를 +x 로 → 칸막이 끝(cx 6900)을 돌아 -x 로.
+    // 왼쪽 = 칸막이 cy 880~920 을 돌아 cy 920 너머로, 오른쪽 = 칸막이 cy 480~520 을 돌아 cy 480 아래로.
     // 마우스를 일정하게 돌리듯 탭마다 약 11도씩, 뒤를 보면 멈춘다
-    bool turning = false, done = false;
-    const CourseRun r = tapBot("Course: Intermediate", 6300, 470, 6840, [&](double cx, double, double vyaw) {
-        turning = turning || cx > 6850;
-        done = done || (turning && std::cos(vyaw) < -0.97);
-        return done ? pi : turning ? vyaw + 0.2 : 0.0;
-    }, 3.0, 3);
-    CHECK(r.cy > 540 && r.cx < 6890 && r.p.vel.x < -200, "180도 못 돎 cx=%.0f cy=%.0f vel=(%.0f,%.0f)", r.cx, r.cy, r.p.vel.x, r.p.vel.y);
-    (void)pi;
+    auto turn = [&](double cy0, double dir) {
+        bool turning = false, done = false;
+        return tapBot("Course: Intermediate", 6300, cy0, 6840, [&](double cx, double, double vyaw) {
+            turning = turning || cx > 6850;
+            done = done || (turning && std::cos(vyaw) < -0.97);
+            return done ? pi : turning ? vyaw + 0.2 * dir : 0.0;
+        }, 3.0, 3);
+    };
+    const CourseRun left = turn(850, 1.0);
+    const CourseRun right = turn(550, -1.0);
+    CHECK(left.cy > 920 && left.cx < 6890 && left.p.vel.x < -200, "왼쪽 180도 못 돎 cx=%.0f cy=%.0f vel=(%.0f,%.0f)", left.cx, left.cy,
+          left.p.vel.x, left.p.vel.y);
+    CHECK(right.cy < 480 && right.cx < 6890 && right.p.vel.x < -200, "오른쪽 180도 못 돎 cx=%.0f cy=%.0f vel=(%.0f,%.0f)", right.cx,
+          right.cy, right.p.vel.x, right.p.vel.y);
+}
+
+TEST("초급 코스: 탭 스트레이프 벽은 가운데만 막고 양옆 틈으로 지나갈 수 있다") {
+    const game::SpawnPoint& s = *courseSpawn("Course: Beginner");
+    const BoxWorld world(guideMap().solids());
+    const Hull hull{CFG.hullHalfWidth, CFG.standHeight};
+    CHECK(!world.isFree(coursePos(s, 6720, 700), hull), "가운데가 막혀 있지 않음");
+    CHECK(world.isFree(coursePos(s, 6720, 125), hull), "오른쪽 틈으로 지나갈 수 없음");
+    CHECK(world.isFree(coursePos(s, 6720, 1275), hull), "왼쪽 틈으로 지나갈 수 없음");
 }
 
 TEST("상급 코스: 한 번 뛰어 왼쪽 → 오른쪽 탭으로 엇갈린 벽을 빠르게 지난다") {
@@ -902,7 +923,7 @@ TEST("가이드맵 점프 슬라이드: 점프 후 공중에서 웅크리면 착
     CHECK(laneX(r, 2) > 1600, "터널 통과 못 함 lx=%.0f", laneX(r, 2));
 }
 
-TEST("가이드맵 에어 스트레이프: 정면은 막혀 있고 왼쪽 틈으로는 지나갈 수 있다") {
+TEST("가이드맵 에어 스트레이프: 정면 가운데는 막혀 있고 왼쪽·오른쪽 틈으로는 지나갈 수 있다") {
     const game::TestMap& m = guideMap();
     const BoxWorld world(m.solids());
     const Hull hull{CFG.hullHalfWidth, CFG.standHeight};
@@ -910,6 +931,7 @@ TEST("가이드맵 에어 스트레이프: 정면은 막혀 있고 왼쪽 틈으
     const double yLo = m.guides[3].region.min.y;
     CHECK(!world.isFree({x0 + 770, yLo + 300, 0}, hull), "레인 가운데가 막혀 있지 않음");
     CHECK(world.isFree({x0 + 770, yLo + 490, 0}, hull), "왼쪽 틈으로 지나갈 수 없음");
+    CHECK(world.isFree({x0 + 770, yLo + 110, 0}, hull), "오른쪽 틈으로 지나갈 수 없음");
     // 직진하면 벽에 막힌다
     const LaneRun r = runLane(3, 4.0, [](const Player&, double lx, int i) {
         return Input{.forward = 1, .jump = lx >= 520, .sprintToggle = i == 0};
@@ -1027,30 +1049,8 @@ TEST("집라인: 판정 - 집라인 점프 / 수직 집라인 이벤트") {
     CHECK(t.count(game::Move::ZipJump) == 1, "zipJump=%d", t.count(game::Move::ZipJump));
 }
 
-TEST("가이드맵 집라인 점프: 줄 끝 빨간 띠에서 점프하면 금색, 그냥 끝까지 가면 용암") {
-    auto run = [](bool jumpOff) {
-        double land = 0;
-        bool air = false;
-        bool rode = false;
-        runLane(6, 8.0, [&](const Player& pl, double lx, int i) {
-            rode = rode || pl.onZipline();
-            if (rode && air && pl.onGround && land == 0) land = lx;
-            air = !pl.onGround && !pl.onZipline();
-            return Input{.forward = pl.onZipline() ? 0.0 : (rode ? 0.0 : 1.0),
-                         .jump = (lx >= 400 && lx < 480 && !rode) || (jumpOff && pl.onZipline() && lx >= 1790),
-                         .sprintToggle = i == 0,
-                         .use = !rode};
-        });
-        return land;
-    };
-    const double withJump = run(true);
-    const double noJump = run(false);
-    CHECK(withJump >= 2180 && withJump <= 2600, "집라인 점프 착지 lx=%.0f (금색 2180~2600)", withJump);
-    CHECK(noJump > 1900 && noJump < 2180, "끝까지 탄 착지 lx=%.0f (용암 1900~2180)", noJump);
-}
-
 TEST("가이드맵 수직 집라인: 줄을 잡고 올라가 턱 위 금색에 선다") {
-    const LaneRun r = runLane(7, 6.0, [](const Player& pl, double lx, int i) {
+    const LaneRun r = runLane(6, 6.0, [](const Player& pl, double lx, int i) {
         // 줄 아래(lx 545)까지 걸어가 E, 꼭대기에서 앞으로 밀려 턱 위에 서면 멈춘다
         const bool onLedge = pl.onGround && pl.pos.z > 270;
         const bool waitAtRope = pl.onGround && pl.pos.z < 1 && lx >= 545;
@@ -1058,7 +1058,7 @@ TEST("가이드맵 수직 집라인: 줄을 잡고 올라가 턱 위 금색에 �
         return Input{.forward = (onLedge || waitAtRope) ? 0.0 : 1.0, .use = lx >= 540 && !onLedge};
     });
     CHECK(r.t.count(game::Move::VerticalZip) == 1, "verticalZip=%d", r.t.count(game::Move::VerticalZip));
-    CHECK(r.p.onGround && std::abs(r.p.pos.z - 280) < 0.5 && laneX(r, 7) > 600, "턱 위가 아님 lx=%.0f z=%.0f", laneX(r, 7),
+    CHECK(r.p.onGround && std::abs(r.p.pos.z - 280) < 0.5 && laneX(r, 6) > 600, "턱 위가 아님 lx=%.0f z=%.0f", laneX(r, 6),
           r.p.pos.z);
 }
 
@@ -1121,29 +1121,10 @@ ZipRun runZipLane(int guide, double seconds,
     return z;
 }
 
-TEST("가이드맵 줄로 뛰어들기: 슬라이드 점프로 잡으면 금색, 그냥 점프로 잡으면 용암 (끝에서 점프해도)") {
-    auto run = [](bool slide, bool jumpAtEnd) {
-        return runZipLane(8, 8.0, [=](const Player& pl, double lx, int i, bool rode) {
-            return Input{.forward = rode ? 0.0 : 1.0,
-                         .jump = (!rode && lx >= 610 && lx < 690) || (jumpAtEnd && pl.onZipline() && lx >= 1250),
-                         .crouch = slide && !rode && lx >= 500,
-                         .sprintToggle = i == 0,
-                         .use = !rode};
-        });
-    };
-    const ZipRun entry = run(true, false);
-    const ZipRun plain = run(false, false);
-    const ZipRun plainJump = run(false, true);
-    CHECK(entry.r.t.count(game::Move::ZipEntry) == 1, "zipEntry=%d", entry.r.t.count(game::Move::ZipEntry));
-    CHECK(entry.land >= 1820, "뛰어들기 착지 lx=%.0f (금색 1820~)", entry.land);
-    CHECK(plain.land > 1300 && plain.land < 1820, "그냥 잡기 착지 lx=%.0f (용암)", plain.land);
-    CHECK(plainJump.land > 1300 && plainJump.land < 1820, "그냥 잡고 끝에서 점프 착지 lx=%.0f (용암)", plainJump.land);
-}
-
 TEST("가이드맵 슈퍼 점프: 잡자마자 뛰면 발판 위, 늦게 뛰면 발판에 막힌다") {
     auto run = [](int delayTicks) {
         int grabbedAt = -1;
-        return runZipLane(9, 6.0, [&](const Player& pl, double lx, int i, bool rode) {
+        return runZipLane(7, 6.0, [&](const Player& pl, double lx, int i, bool rode) {
             if (pl.onZipline() && grabbedAt < 0) grabbedAt = i;
             const bool jumpNow = grabbedAt >= 0 && i == grabbedAt + delayTicks;
             return Input{.forward = rode ? 0.0 : 1.0, .jump = (!rode && lx >= 1160 && lx < 1230) || jumpNow,
@@ -1154,17 +1135,8 @@ TEST("가이드맵 슈퍼 점프: 잡자마자 뛰면 발판 위, 늦게 뛰면 
     const LaneRun late = run(15);
     CHECK(fast.t.count(game::Move::ZipSuperJump) == 1, "superjump=%d", fast.t.count(game::Move::ZipSuperJump));
     CHECK(fast.p.onGround && std::abs(fast.p.pos.z - 200) < 0.5, "슈퍼 점프로 발판에 못 올라감 z=%.1f lx=%.0f", fast.p.pos.z,
-          laneX(fast, 9));
+          laneX(fast, 7));
     CHECK(late.p.pos.z < 1.0, "늦은 점프로 발판에 올라감 z=%.1f", late.p.pos.z);
-}
-
-TEST("가이드맵 집 크라우치: 칸 225u 앞에서 Ctrl 이면 금색 칸에 착지") {
-    const ZipRun z = runZipLane(10, 6.0, [](const Player& pl, double lx, int i, bool rode) {
-        return Input{.forward = rode ? 0.0 : 1.0, .jump = !rode && lx >= 410 && lx < 480,
-                     .crouch = pl.onZipline() && lx >= 1700 - 225 + 75, .sprintToggle = i == 0, .use = !rode};
-    });
-    CHECK(z.r.t.count(game::Move::ZipCrouch) == 1, "zipCrouch=%d", z.r.t.count(game::Move::ZipCrouch));
-    CHECK(z.land >= 1700 && z.land <= 1850, "착지 lx=%.0f (금색 1700~1850)", z.land);
 }
 
 TEST("판정: 가이드맵 목표와 같은 무빙이면 isTarget, 다르면 아님") {
@@ -1257,7 +1229,7 @@ TEST("트레이너: 기준 시간은 물리에서 잰 값이다 (체공 = 2 x �
     const auto combos = game::buildCombos(CFG);
     CHECK(combos.size() == 12, "combos=%zu", combos.size());
     CHECK(game::comboText(comboOf(combos, game::Move::SlideJump)) == "W + Shift  >  Ctrl  >  Space", "text");
-    CHECK(game::stepText(comboOf(combos, game::Move::AirStrafe).steps[2]) == "release W + A", "air strafe text");
+    CHECK(game::stepText(comboOf(combos, game::Move::AirStrafe).steps[2]) == "release W + A/D + Mouse L/R", "air strafe text");
 }
 
 TEST("트레이너: 슬라이드 Ctrl 창 - 창 안이면 슬라이드, 창보다 이르면(250 u/s 전) 실패") {
@@ -1350,7 +1322,7 @@ TEST("탭 스트레이프: 공중에서 전진을 새로 누르면 입력 방향
 TEST("트레이너: 탭 스트레이프 커맨드대로 하면 판정되고, W 를 계속 누르면 안 된다") {
     const auto combos = game::buildCombos(CFG);
     const game::Combo& c = comboOf(combos, game::Move::TapStrafe);
-    CHECK(game::comboText(c) == "W + Shift  >  Ctrl  >  Space  >  release W + A + Mouse L  >  Wheel up",
+    CHECK(game::comboText(c) == "W + Shift  >  Ctrl  >  Space  >  release W + A/D + Mouse L/R  >  Wheel up",
           "%s", game::comboText(c).c_str());
     const game::MoveTracker ok = playCombo(c, idealTimes(c), 2.0);
     CHECK(ok.count(game::Move::TapStrafe) == 1, "tap=%d", ok.count(game::Move::TapStrafe));
@@ -1378,24 +1350,6 @@ TEST("커맨드 순서: 마우스는 순서 위반이 아니고, 미리 돌리�
 
 game::KeyEvent kd(game::Key k, double t) { return {k, true, t}; }
 game::KeyEvent ku(game::Key k, double t) { return {k, false, t}; }
-
-TEST("리듬: 시작 전부터 W 를 누르고 있었으면 W 칸은 맞춘 것") {
-    using game::Key;
-    const auto combos = game::buildCombos(CFG);
-    const game::Combo& c = comboOf(combos, game::Move::Slide);
-    const double lead = game::RhythmRun::kLeadReal;
-    std::array<bool, game::kKeyCount> held{};
-    held[game::index(Key::W)] = true;
-    game::RhythmRun r;
-    r.start(&c, 0.0, 1.0, held);
-    r.update(lead - 0.1);                   // 창이 열림 → 누르고 있던 W 인정
-    r.onKey(kd(Key::Shift, lead - 0.05));  // Shift 가 조금 이름 (창 안)
-    r.update(lead);
-    r.onKey(kd(Key::Ctrl, lead + c.steps[1].time));
-    r.update(10.0);
-    CHECK(r.success(), "W=%s Shift=%s Ctrl=%s", game::gradeName(r.result(0, 0).grade), game::gradeName(r.result(0, 1).grade),
-          game::gradeName(r.result(1, 0).grade));
-}
 
 TEST("커맨드 순서: 맞는 순서면 성공, Shift 를 W 보다 먼저 / 뒤 칸 키를 먼저 누르면 실패") {
     using game::Key;
@@ -1437,9 +1391,41 @@ TEST("커맨드 순서: 누르고 있어야 할 W 를 일찍 떼면 실패, 오�
     CHECK(cc.state() == game::CommandCheck::State::Fail, "released W before jump");
 
     cc.start(&c);
-    for (const auto& e : {kd(Key::W, 0.0), kd(Key::Shift, 0.0), kd(Key::Space, 0.4), ku(Key::W, 0.5), kd(Key::A, 0.5)})
+    for (const auto& e : {kd(Key::W, 0.0), kd(Key::Shift, 0.0), kd(Key::Space, 0.4), ku(Key::W, 0.5), kd(Key::A, 0.5), kd(Key::MouseLeft, 0.5)})
         cc.onKey(e);
     CHECK(cc.state() == game::CommandCheck::State::Success, "air strafe order");
+
+    // 좌우 아무 쪽이나: D + 마우스 오른쪽도 성공
+    cc.start(&c);
+    for (const auto& e : {kd(Key::W, 0.0), kd(Key::Shift, 0.0), kd(Key::Space, 0.4), ku(Key::W, 0.5), kd(Key::D, 0.5),
+                          kd(Key::MouseRight, 0.5)})
+        cc.onKey(e);
+    CHECK(cc.state() == game::CommandCheck::State::Success, "air strafe to the right");
+
+    // 같은 쪽만: A 를 골랐으면 마우스 오른쪽은 세지 않는다 → 멈추면 "반대로 돌림" 으로 실패
+    cc.start(&c);
+    for (const auto& e : {kd(Key::W, 0.0), kd(Key::Shift, 0.0), kd(Key::Space, 0.4), ku(Key::W, 0.5), kd(Key::A, 0.5),
+                          kd(Key::MouseRight, 0.5)})
+        cc.onKey(e);
+    CHECK(cc.state() == game::CommandCheck::State::Running, "A + Mouse R counted as done");
+    cc.update(0.5 + game::CommandCheck::kTimeout + 0.1);
+    CHECK(cc.state() == game::CommandCheck::State::Fail && cc.failReason().find("other way") != std::string::npos, "reason: %s",
+          cc.failReason().c_str());
+
+    // 마우스를 잘못 돌렸다가 바로 고쳐 돌리면 성공 (마우스 흔들림은 실패가 아니다)
+    cc.start(&c);
+    for (const auto& e : {kd(Key::W, 0.0), kd(Key::Shift, 0.0), kd(Key::Space, 0.4), ku(Key::W, 0.5), kd(Key::A, 0.5),
+                          kd(Key::MouseRight, 0.5), ku(Key::MouseRight, 0.52), kd(Key::MouseLeft, 0.52)})
+        cc.onKey(e);
+    CHECK(cc.state() == game::CommandCheck::State::Success, "corrected mouse");
+
+    // 마우스로 왼쪽을 먼저 골랐는데 D 를 누르면 바로 실패
+    cc.start(&c);
+    for (const auto& e : {kd(Key::W, 0.0), kd(Key::Shift, 0.0), kd(Key::Space, 0.4), ku(Key::W, 0.5), kd(Key::MouseLeft, 0.5),
+                          kd(Key::D, 0.55)})
+        cc.onKey(e);
+    CHECK(cc.state() == game::CommandCheck::State::Fail && cc.failReason().find("other side") != std::string::npos, "reason: %s",
+          cc.failReason().c_str());
 
     cc.start(&c);
     cc.onKey(kd(Key::W, 0.0));
@@ -1465,80 +1451,35 @@ TEST("입력 묶기: 거의 동시에 누른 키는 +, 간격 표시, 뗀 입력
           "groups=%zu %s", spam.size(), spam.size() > 1 ? spam[1].text.c_str() : "");
 }
 
-TEST("리듬: 이상적인 시각에 누르면 PERFECT, 창보다 이른 Ctrl 은 EARLY 실패") {
-    using game::Key;
-    const auto combos = game::buildCombos(CFG);
-    const game::Combo& c = comboOf(combos, game::Move::Slide);
-    const double lead = game::RhythmRun::kLeadReal;
-    game::RhythmRun r;
-    r.start(&c, 10.0, 1.0);
-    r.onKey(kd(Key::W, 10.0 + lead));
-    r.onKey(kd(Key::Shift, 10.0 + lead));
-    r.onKey(kd(Key::Ctrl, 10.0 + lead + c.steps[1].time + 0.05));
-    r.update(20.0);
-    CHECK(r.finished() && r.success(), "success");
-    CHECK(r.result(0, 0).grade == game::Grade::Perfect, "W perfect");
-    CHECK(r.result(1, 0).grade == game::Grade::Good && approxEq(r.result(1, 0).offset, 0.05, 1e-9), "ctrl good +50ms");
-
-    r.start(&c, 0.0, 1.0);
-    r.onKey(kd(Key::W, lead));
-    r.onKey(kd(Key::Shift, lead));
-    r.onKey(kd(Key::Ctrl, lead + c.steps[1].windowStart() - 0.05));
-    r.update(10.0);
-    CHECK(r.finished() && !r.success() && r.result(1, 0).grade == game::Grade::Early, "early ctrl");
-}
-
-TEST("리듬: 슬로 모션은 실제 시간이 늘어난다, 버니합의 이른 연타는 무시된다") {
-    using game::Key;
-    const auto combos = game::buildCombos(CFG);
-    const game::Combo& c = comboOf(combos, game::Move::BunnyHop);
-    const double lead = game::RhythmRun::kLeadReal;
-    const double rate = 0.25;
-    game::RhythmRun r;
-    r.start(&c, 0.0, rate);
-    CHECK(approxEq(r.gameTime(lead + 1.0), 0.25, 1e-9), "slow time");
-    auto at = [&](double gameT) { return lead + gameT / rate; };
-    r.onKey(kd(Key::Space, at(0.0)));
-    for (std::size_t i = 1; i < c.steps.size(); ++i) {
-        r.onKey(kd(Key::WheelDown, at(c.steps[i].windowStart() - 0.2)));  // 너무 이른 연타 (무시)
-        r.onKey(kd(Key::WheelDown, at(c.steps[i].time)));
-    }
-    r.update(at(10.0));
-    CHECK(r.success(), "bhop with spam");
-
-    r.start(&c, 0.0, 1.0);
-    r.onKey(kd(Key::Space, lead));
-    r.onKey(kd(Key::Space, lead + c.steps[1].windowEnd() + 0.05));  // 늦음
-    r.update(lead + 10.0);
-    CHECK(r.result(1, 0).grade == game::Grade::Late, "late=%s", game::gradeName(r.result(1, 0).grade));
-}
-
-TEST("트레이너 흐름: 메뉴 → 커맨드 → 슬로 10회 → 실제 속도 → 연습 완료 → 맵 테스트") {
+TEST("트레이너 흐름: 메뉴 → 커맨드 성공 → 연습 완료 → Enter 로 맵 테스트") {
     using game::Key;
     game::Trainer tr(game::buildCombos(CFG));
     double now = 0.0;
     tr.onNav(game::Trainer::Nav::Enter, now);
     CHECK(tr.screen() == game::Trainer::Screen::Command && tr.current().move == game::Move::Slide, "command");
+    CHECK(!tr.practiced(game::Move::Slide), "not yet practiced");
     tr.onKey(kd(Key::W, 0.1));
     tr.onKey(kd(Key::Shift, 0.1));
     tr.onKey(kd(Key::Ctrl, 0.5));
     tr.update(0.6);
     CHECK(tr.progress(0).commandOk == 1, "commandOk=%d", tr.progress(0).commandOk);
-
-    tr.onNav(game::Trainer::Nav::Enter, now = 1.0);
-    CHECK(tr.screen() == game::Trainer::Screen::Rhythm && tr.stage() == game::Trainer::Stage::Slow, "rhythm slow");
-    CHECK(approxEq(tr.rhythm().rate(), 0.25, 1e-9), "first slow rate");
-    for (int i = 0; i < 200 && tr.stage() == game::Trainer::Stage::Slow; ++i) tr.update(now += 0.5);
-    CHECK(tr.stage() == game::Trainer::Stage::Real && tr.slowAttempts() == game::Trainer::kSlowAttempts, "auto real");
-    CHECK(!tr.practiced(game::Move::Slide), "not yet practiced");
-    for (int i = 0; i < 40 && tr.progress(0).rhythmTries == 0; ++i) tr.update(now += 0.25);
     CHECK(tr.practiced(game::Move::Slide) && tr.practicedCount() == 1, "practiced");
     CHECK(!tr.practiced(game::Move::BunnyHop), "others not practiced");
 
-    tr.onNav(game::Trainer::Nav::Enter, now);
+    tr.onNav(game::Trainer::Nav::Enter, now = 1.0);
     CHECK(tr.takeMapTestRequest() && !tr.takeMapTestRequest(), "map test request once");
     tr.onNav(game::Trainer::Nav::Back, now);
     CHECK(tr.screen() == game::Trainer::Screen::Menu, "back to menu");
+}
+
+TEST("숫자 키: 1~6 = 레인 첫 출발점 (1 = 슬라이드 레인), 7~9 = 코스 초급·중급·상급") {
+    const game::TestMap& m = guideMap();
+    CHECK(m.quickSpawns.size() == 9, "quick=%zu", m.quickSpawns.size());
+    auto name = [&](std::size_t i) { return m.spawns[static_cast<std::size_t>(m.quickSpawns[i])].name; };
+    const char* want[] = {"Guide: Slide",        "Guide: Air Strafe",        "Guide: Bunny Hop",
+                          "Guide: Wall Bounce",  "Guide: Vertical Zipline",  "Guide: Zipline Superjump",
+                          "Course: Beginner",    "Course: Intermediate",     "Course: Advanced"};
+    for (std::size_t i = 0; i < 9 && i < m.quickSpawns.size(); ++i) CHECK(name(i) == want[i], "key %zu = %s", i + 1, name(i).c_str());
 }
 }  // namespace
 

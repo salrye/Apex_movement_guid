@@ -3,7 +3,9 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "Engine/GameViewportClient.h"
 #include "MovePhysCharacter.h"
+#include "MovePhysKo.h"
 #include "MovePhysMovementComponent.h"
 #include "MovePhysUnits.h"
 #include "MovePhysTestMap.h"
@@ -29,9 +31,7 @@ namespace
 		case game::Move::WallBounce: return FLinearColor(0.9f, 0.47f, 0.9f);
 		case game::Move::ZipJump: return FLinearColor(0.35f, 0.78f, 0.94f);
 		case game::Move::VerticalZip: return FLinearColor(0.47f, 0.9f, 0.78f);
-		case game::Move::ZipEntry: return FLinearColor(0.43f, 0.67f, 1.0f);
 		case game::Move::ZipSuperJump: return FLinearColor(1.0f, 0.94f, 0.47f);
-		case game::Move::ZipCrouch: return FLinearColor(0.67f, 0.78f, 1.0f);
 		case game::Move::TapStrafe: return FLinearColor(1.0f, 0.45f, 0.45f);
 		default: return FLinearColor(0.8f, 0.8f, 0.8f);
 		}
@@ -44,10 +44,10 @@ namespace
 {
 	const TCHAR* StateText(const movephys::Player& P)
 	{
-		if (P.onZipline()) return P.zipVertical ? TEXT("ZIPLINE (vertical)") : TEXT("ZIPLINE");
-		if (P.sliding) return TEXT("SLIDE");
-		if (!P.onGround) return P.crouched ? TEXT("AIR (crouch)") : TEXT("AIR");
-		return P.crouched ? TEXT("CROUCH") : TEXT("GROUND");
+		if (P.onZipline()) return P.zipVertical ? TEXT("집라인 (수직)") : TEXT("집라인");
+		if (P.sliding) return TEXT("슬라이드");
+		if (!P.onGround) return P.crouched ? TEXT("공중 (웅크림)") : TEXT("공중");
+		return P.crouched ? TEXT("웅크림") : TEXT("지면");
 	}
 
 	FLinearColor StateColor(const movephys::Player& P)
@@ -62,6 +62,15 @@ namespace
 void AMovePhysHUD::DrawHUD()
 {
 	Super::DrawHUD();
+
+	// 늘 조명 켠 화면으로 (언리얼 디버그 키 등으로 조명 끄기 / 와이어프레임이 되어도 되돌린다)
+	if (UGameViewportClient* Viewport = GetWorld() ? GetWorld()->GetGameViewport() : nullptr)
+	{
+		if (Viewport->ViewModeIndex != VMI_Lit)
+		{
+			Viewport->ViewModeIndex = VMI_Lit;
+		}
+	}
 
 	const AMovePhysCharacter* Pawn = Cast<AMovePhysCharacter>(GetOwningPawn());
 	if (!Pawn || !Canvas || !Pawn->GetMovePhys())
@@ -88,16 +97,16 @@ void AMovePhysHUD::DrawHUD()
 	const float Top = 46.0f;
 	const double Speed = P->speed2D();
 	DrawText(FString::Printf(TEXT("%.0f u/s"), Speed), FLinearColor::White, 24, Top, Big, 2.0f);
-	DrawText(FString::Printf(TEXT("%.1f km/h    peak %.0f u/s"), Speed * 0.0254 * 3.6, Movement.GetPeakSpeed()),
+	DrawText(FString::Printf(TEXT("%.1f km/h    최고 %.0f u/s"), Speed * 0.0254 * 3.6, Movement.GetPeakSpeed()),
 	         FLinearColor(0.8f, 0.8f, 0.8f), 24, Top + 54, Small, 1.4f);
 	DrawText(StateText(*P), StateColor(*P), 24, Top + 80, Big, 1.3f);
 	if (P->sprinting)
 	{
-		DrawText(TEXT("SPRINT"), FLinearColor::Green, 220, Top + 84, Big, 1.0f);
+		DrawText(TEXT("달리기"), FLinearColor::Green, 220, Top + 84, Big, 1.0f);
 	}
 	if (Movement.GetWallJumpFlash() > 0.0)
 	{
-		DrawText(TEXT("WALL JUMP"), FLinearColor(1.0f, 0.4f, 0.8f), 320, Top + 84, Big, 1.0f);
+		DrawText(TEXT("벽 점프"), FLinearColor(1.0f, 0.4f, 0.8f), 320, Top + 84, Big, 1.0f);
 	}
 
 	// 슬라이드 부스트
@@ -105,35 +114,35 @@ void AMovePhysHUD::DrawHUD()
 	if (P->slideBoostTimer <= 0.0)
 	{
 		DrawRect(FLinearColor::Green, 24, Top + 120, BarW, 8);
-		DrawText(TEXT("slide boost ready"), FLinearColor::Green, 24, Top + 132, Small, 1.2f);
+		DrawText(TEXT("슬라이드 부스트 준비됨"), FLinearColor::Green, 24, Top + 132, Small, 1.2f);
 	}
 	else
 	{
 		const float Ready = static_cast<float>(1.0 - P->slideBoostTimer / Cfg.slideBoostCooldown);
 		DrawRect(FLinearColor(0.25f, 0.25f, 0.25f), 24, Top + 120, BarW, 8);
 		DrawRect(FLinearColor(1.0f, 0.6f, 0.1f), 24, Top + 120, BarW * Ready, 8);
-		DrawText(FString::Printf(TEXT("slide boost %.1fs"), P->slideBoostTimer), FLinearColor(1.0f, 0.6f, 0.1f), 24, Top + 132, Small, 1.2f);
+		DrawText(FString::Printf(TEXT("슬라이드 부스트 %.1f초"), P->slideBoostTimer), FLinearColor(1.0f, 0.6f, 0.1f), 24, Top + 132, Small, 1.2f);
 	}
-	DrawText(FString::Printf(TEXT("pos %.0f %.0f %.0f u   area: %s"), P->pos.x, P->pos.y, P->pos.z, *Pawn->GetAreaName()),
+	DrawText(FString::Printf(TEXT("위치 %.0f %.0f %.0f u   구역: %s"), P->pos.x, P->pos.y, P->pos.z, *MovePhysKo::Text(TCHAR_TO_UTF8(*Pawn->GetAreaName()))),
 	         FLinearColor(0.6f, 0.6f, 0.6f), 24, Top + 156, Small, 1.2f);
 
 	// 오른쪽 위: 물리 틱, 상태 표시
 	const float Rx = Canvas->ClipX - 300.0f;
-	DrawText(FString::Printf(TEXT("%.0f Hz physics (F2)"), Movement.GetTickRate()), FLinearColor(0.6f, 0.6f, 0.6f), Rx, 20, Small, 1.3f);
+	DrawText(FString::Printf(TEXT("물리 %.0f Hz (F2)"), Movement.GetTickRate()), FLinearColor(0.6f, 0.6f, 0.6f), Rx, 20, Small, 1.3f);
 	float FlagY = 44.0f;
 	if (Movement.bPaused)
 	{
-		DrawText(TEXT("PAUSED"), FLinearColor::Red, Rx, FlagY, Small, 1.5f);
+		DrawText(TEXT("일시정지"), FLinearColor::Red, Rx, FlagY, Small, 1.5f);
 		FlagY += 26.0f;
 	}
 	if (Movement.TimeScale != 1.0f)
 	{
-		DrawText(TEXT("SLOW x0.25"), FLinearColor(1.0f, 0.6f, 0.1f), Rx, FlagY, Small, 1.5f);
+		DrawText(TEXT("슬로 x0.25"), FLinearColor(1.0f, 0.6f, 0.1f), Rx, FlagY, Small, 1.5f);
 		FlagY += 26.0f;
 	}
 	if (Pawn->IsThirdPerson())
 	{
-		DrawText(TEXT("3RD PERSON"), FLinearColor(0.4f, 0.75f, 1.0f), Rx, FlagY, Small, 1.5f);
+		DrawText(TEXT("3인칭"), FLinearColor(0.4f, 0.75f, 1.0f), Rx, FlagY, Small, 1.5f);
 	}
 
 	// 조준점
@@ -144,7 +153,7 @@ void AMovePhysHUD::DrawHUD()
 	// 집라인을 잡을 수 있는 위치면 안내
 	if (Movement.CanGrabZipline())
 	{
-		DrawCenteredText(TEXT("[E] GRAB ZIPLINE"), FLinearColor::Yellow, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.5f + 40.0f, Big, 1.2f);
+		DrawCenteredText(TEXT("[E] 집라인 잡기"), FLinearColor::Yellow, Canvas->ClipX * 0.5f, Canvas->ClipY * 0.5f + 40.0f, Big, 1.2f);
 	}
 
 	DrawSpeedGraph(Movement, 24.0f, Canvas->ClipY - 150.0f, 420.0f, 126.0f);
@@ -205,32 +214,32 @@ void AMovePhysHUD::DrawInputWindow(const AMovePhysCharacter& Pawn)
 	const float X0 = Canvas->ClipX - PanelW - 16.0f;
 	const float Y0 = Canvas->ClipY - PanelH - 16.0f;
 	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.5f), X0, Y0, PanelW, PanelH);
-	DrawText(TEXT("INPUT"), FLinearColor(0.6f, 0.6f, 0.6f), X0 + 12, Y0 + 8, Small, 1.2f);
+	DrawText(TEXT("입력"), FLinearColor(0.6f, 0.6f, 0.6f), X0 + 12, Y0 + 8, Small, 1.2f);
 
 	const float X = X0 + 12.0f;
 	const float Y = Y0 + 32.0f;
 	const float WheelX = X + 3 * (K + G);
 	DrawKey(X + (K + G), Y, K, K, TEXT("W"), PC->IsInputKeyDown(EKeys::W));
 	const bool bZip = P && P->onZipline();
-	DrawKey(X + 2 * (K + G), Y, K, K, TEXT("E"), PC->IsInputKeyDown(EKeys::E), bZip ? TEXT("ZIP") : TEXT("use"),
+	DrawKey(X + 2 * (K + G), Y, K, K, TEXT("E"), PC->IsInputKeyDown(EKeys::E), bZip ? TEXT("줄") : TEXT("사용"),
 	        bZip ? FLinearColor(0.25f, 0.65f, 0.85f) : FLinearColor(0.2f, 0.6f, 0.3f));
-	DrawKey(WheelX, Y, WheelW, K, TEXT("Wheel up"), Pawn.IsWheelUpLit(), TEXT("forward"));
+	DrawKey(WheelX, Y, WheelW, K, TEXT("Wheel up"), Pawn.IsWheelUpLit(), TEXT("전진"));
 	DrawKey(X, Y + (K + G), K, K, TEXT("A"), PC->IsInputKeyDown(EKeys::A));
 	DrawKey(X + (K + G), Y + (K + G), K, K, TEXT("S"), PC->IsInputKeyDown(EKeys::S));
 	DrawKey(X + 2 * (K + G), Y + (K + G), K, K, TEXT("D"), PC->IsInputKeyDown(EKeys::D));
-	DrawKey(WheelX, Y + (K + G), WheelW, K, TEXT("Wheel dn"), Pawn.IsWheelDownLit(), TEXT("jump"));
+	DrawKey(WheelX, Y + (K + G), WheelW, K, TEXT("Wheel dn"), Pawn.IsWheelDownLit(), TEXT("점프"));
 
 	// Shift 는 토글: 켜져 있으면(달리는 중) 초록, 손으로 누르는 순간은 노란 테두리
 	const float Row3 = Y + 2 * (K + G);
-	DrawKey(X, Row3, 72, K, TEXT("Shift"), bSprinting, bSprinting ? TEXT("SPRINT ON") : TEXT("sprint off"));
+	DrawKey(X, Row3, 72, K, TEXT("Shift"), bSprinting, bSprinting ? TEXT("달리기 켜짐") : TEXT("달리기 꺼짐"));
 	if (PC->IsInputKeyDown(EKeys::LeftShift))
 	{
 		DrawLine(X, Row3 - 2, X + 72, Row3 - 2, FLinearColor::Yellow, 3.0f);
 	}
-	DrawKey(X + 72 + G, Row3, 66, K, TEXT("Ctrl"), PC->IsInputKeyDown(EKeys::LeftControl), bSliding ? TEXT("SLIDE") : TEXT("crouch"),
+	DrawKey(X + 72 + G, Row3, 66, K, TEXT("Ctrl"), PC->IsInputKeyDown(EKeys::LeftControl), bSliding ? TEXT("슬라이드") : TEXT("웅크리기"),
 	        bSliding ? FLinearColor(0.85f, 0.5f, 0.15f) : FLinearColor(0.2f, 0.6f, 0.3f));
 	const float SpaceX = X + 72 + 66 + 2 * G;
-	DrawKey(SpaceX, Row3, WheelX + WheelW - SpaceX, K, TEXT("Space"), PC->IsInputKeyDown(EKeys::SpaceBar), TEXT("jump"));
+	DrawKey(SpaceX, Row3, WheelX + WheelW - SpaceX, K, TEXT("Space"), PC->IsInputKeyDown(EKeys::SpaceBar), TEXT("점프"));
 
 	// 마우스 좌우 회전 막대 (에어 스트레이프 때 A/D 와 같은 방향인지 확인)
 	const float BarY = Row3 + K + 12.0f;
@@ -240,12 +249,12 @@ void AMovePhysHUD::DrawInputWindow(const AMovePhysCharacter& Pawn)
 	const float Turn = FMath::Clamp(static_cast<float>(Pawn.GetMouseTurn()) * 4.0f, -BarW * 0.5f, BarW * 0.5f);
 	DrawRect(FLinearColor(0.4f, 0.75f, 1.0f), Turn < 0 ? Cx + Turn : Cx, BarY, FMath::Abs(Turn), 10);
 	DrawLine(Cx, BarY - 2, Cx, BarY + 12, FLinearColor::White);
-	DrawText(TEXT("mouse L"), FLinearColor(0.5f, 0.5f, 0.5f), X, BarY + 12, Small, 0.95f);
-	DrawText(TEXT("mouse R"), FLinearColor(0.5f, 0.5f, 0.5f), X + BarW - 48, BarY + 12, Small, 0.95f);
+	DrawText(TEXT("마우스 L"), FLinearColor(0.5f, 0.5f, 0.5f), X, BarY + 12, Small, 0.95f);
+	DrawText(TEXT("마우스 R"), FLinearColor(0.5f, 0.5f, 0.5f), X + BarW - 48, BarY + 12, Small, 0.95f);
 
 	// 최근 입력 순서: 위가 최신. 오른쪽 숫자 = 바로 앞 입력과의 간격(초)
 	const float Hy = BarY + 36.0f;
-	DrawText(TEXT("RECENT INPUT  (gap from previous)"), FLinearColor(0.6f, 0.6f, 0.6f), X, Hy, Small, 1.05f);
+	DrawText(TEXT("최근 입력  (앞 입력과의 간격)"), FLinearColor(0.6f, 0.6f, 0.6f), X, Hy, Small, 1.05f);
 	const auto& Entries = Pawn.GetInputLog().entries();
 	const double Now = Pawn.GetRealTime();
 	int32 Row = 0;
@@ -260,9 +269,9 @@ void AMovePhysHUD::DrawInputWindow(const AMovePhysCharacter& Pawn)
 		if (i > 0)
 		{
 			const double Gap = E.time - Entries[static_cast<size_t>(i - 1)].time;
-			DrawText(FString::Printf(TEXT("+%.2fs"), Gap), FLinearColor(0.6f, 0.85f, 1.0f, Alpha), X + 120, Ry, Small, 1.15f);
+			DrawText(FString::Printf(TEXT("+%.2f초"), Gap), FLinearColor(0.6f, 0.85f, 1.0f, Alpha), X + 120, Ry, Small, 1.15f);
 		}
-		DrawText(FString::Printf(TEXT("%.1fs ago"), Age), FLinearColor(0.5f, 0.5f, 0.5f, Alpha), X + 200, Ry, Small, 1.0f);
+		DrawText(FString::Printf(TEXT("%.1f초 전"), Age), FLinearColor(0.5f, 0.5f, 0.5f, Alpha), X + 200, Ry, Small, 1.0f);
 	}
 }
 
@@ -291,11 +300,11 @@ void AMovePhysHUD::DrawGuidePanel(const AMovePhysCharacter& Pawn)
 	DrawRect(FLinearColor(0.05f, 0.06f, 0.08f, 0.8f), X, Y, W, H);
 	DrawRect(MoveColor(Area.target), X, Y, 6.0f, H);
 
-	DrawText(FString::Printf(TEXT("GUIDE %d/%d"), GuideIndex + 1, static_cast<int32>(Map.guides.size())),
+	DrawText(FString::Printf(TEXT("가이드 %d/%d"), GuideIndex + 1, static_cast<int32>(Map.guides.size())),
 	         FLinearColor(0.6f, 0.6f, 0.6f), X + 18, Y + 10, Small, 1.2f);
-	DrawText(ToFString(Area.name), MoveColor(Area.target), X + 18, Y + 28, Big, 1.4f);
+	DrawText(MovePhysKo::Text(Area.name), MoveColor(Area.target), X + 18, Y + 28, Big, 1.4f);
 	const int32 Success = Pawn.GetTracker().count(Area.target);
-	DrawText(FString::Printf(TEXT("success %d"), Success), Success > 0 ? FLinearColor::Green : FLinearColor(0.6f, 0.6f, 0.6f),
+	DrawText(FString::Printf(TEXT("성공 %d"), Success), Success > 0 ? FLinearColor::Green : FLinearColor(0.6f, 0.6f, 0.6f),
 	         X + W - 130, Y + 34, Small, 1.4f);
 
 	float Sy = Y + 70.0f;
@@ -303,10 +312,10 @@ void AMovePhysHUD::DrawGuidePanel(const AMovePhysCharacter& Pawn)
 	for (const char* S : Guide.steps)
 	{
 		if (!S || !*S) continue;
-		DrawText(FString::Printf(TEXT("%d.  %s"), Step++, UTF8_TO_TCHAR(S)), FLinearColor::White, X + 22, Sy, Small, 1.3f);
+		DrawText(FString::Printf(TEXT("%d.  %s"), Step++, *MovePhysKo::Text(S)), FLinearColor::White, X + 22, Sy, Small, 1.3f);
 		Sy += 22.0f;
 	}
-	DrawText(UTF8_TO_TCHAR(Guide.tip), FLinearColor(0.85f, 0.85f, 0.55f), X + 22, Sy + 4, Small, 1.1f);
+	DrawText(MovePhysKo::Text(Guide.tip), FLinearColor(0.85f, 0.85f, 0.55f), X + 22, Sy + 4, Small, 1.1f);
 
 	// 바닥 색 띠 범례 (형태만 보기에서는 색 띠가 없으므로 숨김)
 	if (AMovePhysTestMap::bShapesOnly)
@@ -315,8 +324,8 @@ void AMovePhysHUD::DrawGuidePanel(const AMovePhysCharacter& Pawn)
 	}
 	const float Ly = Sy + 24.0f;
 	struct FLegend { game::Rgba Color; const TCHAR* Text; };
-	const FLegend Legend[] = {{game::strip::kSprint, TEXT("sprint")}, {game::strip::kCrouch, TEXT("crouch")},
-	                          {game::strip::kJump, TEXT("jump")}, {game::strip::kWall, TEXT("wall")}, {game::strip::kGoal, TEXT("goal")}};
+	const FLegend Legend[] = {{game::strip::kSprint, TEXT("달리기")}, {game::strip::kCrouch, TEXT("웅크리기")},
+	                          {game::strip::kJump, TEXT("점프")}, {game::strip::kWall, TEXT("벽")}, {game::strip::kGoal, TEXT("도착")}};
 	float Lx = X + 22;
 	for (const FLegend& L : Legend)
 	{
@@ -348,17 +357,17 @@ void AMovePhysHUD::DrawJudgement(const AMovePhysCharacter& Pawn, const UMovePhys
 
 	FLinearColor Color = MoveColor(J.event->move);
 	Color.A = Alpha;
-	DrawCenteredText(ToFString(J.event->text), Color, Cx, Y, Big, 2.0f);
+	DrawCenteredText(MovePhysKo::Event(J.event->text), Color, Cx, Y, Big, 2.0f);
 
 	if (J.onGuide)
 	{
 		if (J.isTarget)
 		{
-			DrawCenteredText(TEXT("GOOD!  this map's move"), FLinearColor(0.3f, 1.0f, 0.4f, Alpha), Cx, Y + 44.0f, Big, 1.4f);
+			DrawCenteredText(TEXT("좋아요!  이 맵의 무빙"), FLinearColor(0.3f, 1.0f, 0.4f, Alpha), Cx, Y + 44.0f, Big, 1.4f);
 		}
 		else
 		{
-			const FString Msg = FString::Printf(TEXT("NOT THIS MAP'S MOVE  -  target: %s"), UTF8_TO_TCHAR(GuideFor(J.target).name));
+			const FString Msg = FString::Printf(TEXT("이 맵의 무빙이 아님  -  목표: %s"), *MovePhysKo::Text(GuideFor(J.target).name));
 			DrawCenteredText(Msg, FLinearColor(1.0f, 0.55f, 0.2f, Alpha), Cx, Y + 44.0f, Big, 1.2f);
 		}
 	}
@@ -377,7 +386,7 @@ void AMovePhysHUD::DrawMenu(const AMovePhysCharacter& Pawn, const UMovePhysMovem
 	const float X = (Canvas->ClipX - W) * 0.5f;
 	const float Y = (Canvas->ClipY - H) * 0.5f;
 	DrawRect(FLinearColor(0.09f, 0.1f, 0.13f, 0.97f), X, Y, W, H);
-	DrawText(TEXT("MENU  (F8)"), FLinearColor::White, X + 24, Y + 18, Big, 1.6f);
+	DrawText(TEXT("메뉴  (F8)"), FLinearColor::White, X + 24, Y + 18, Big, 1.6f);
 
 	const int32 Selection = Pawn.GetMenuSelection();
 	auto Row = [&](int32 Item, float RowY, const FString& Label, const FString& Value, const FString& Sub)
@@ -400,13 +409,13 @@ void AMovePhysHUD::DrawMenu(const AMovePhysCharacter& Pawn, const UMovePhysMovem
 	};
 
 	const float Sens = Pawn.Sensitivity;
-	Row(AMovePhysCharacter::MenuSensitivity, Y + 80, TEXT("Mouse sensitivity (Apex scale)"), FString::Printf(TEXT("%.2f"), Sens),
-	    FString::Printf(TEXT("%.4f deg / count   (Shift = x10)"), AMovePhysCharacter::DegPerCount * Sens));
-	Row(AMovePhysCharacter::MenuTickRate, Y + 152, TEXT("Physics tick rate"), FString::Printf(TEXT("%.0f Hz"), Movement.GetTickRate()),
+	Row(AMovePhysCharacter::MenuSensitivity, Y + 80, TEXT("마우스 감도 (에이펙스 기준)"), FString::Printf(TEXT("%.2f"), Sens),
+	    FString::Printf(TEXT("%.4f도 / 카운트   (Shift = x10)"), AMovePhysCharacter::DegPerCount * Sens));
+	Row(AMovePhysCharacter::MenuTickRate, Y + 152, TEXT("물리 틱 속도"), FString::Printf(TEXT("%.0f Hz"), Movement.GetTickRate()),
 	    TEXT("60 / 120 / 144 / 200 / 240"));
-	Row(AMovePhysCharacter::MenuResume, Y + 224, TEXT("Resume"), FString(), TEXT("Enter / Space"));
+	Row(AMovePhysCharacter::MenuResume, Y + 224, TEXT("계속하기"), FString(), TEXT("Enter / Space"));
 
-	DrawText(TEXT("Up/Down: select    Left/Right or Wheel: change    F8: close"), Dim, X + 24, Y + H - 30, Small, 1.1f);
+	DrawText(TEXT("위/아래: 선택    왼쪽/오른쪽 또는 휠: 변경    F8: 닫기"), Dim, X + 24, Y + H - 30, Small, 1.1f);
 }
 
 void AMovePhysHUD::DrawSpeedGraph(const UMovePhysMovementComponent& Movement, float X, float Y, float W, float H)
@@ -430,7 +439,7 @@ void AMovePhysHUD::DrawSpeedGraph(const UMovePhysMovementComponent& Movement, fl
 		const float Xb = X + W * i / (Samples.Num() - 1);
 		DrawLine(Xa, YOf(Samples[i - 1]), Xb, YOf(Samples[i]), FLinearColor::Green, 2.0f);
 	}
-	DrawText(TEXT("speed (last 5s)"), FLinearColor(0.8f, 0.8f, 0.8f), X + 6, Y + 4, GEngine->GetSmallFont(), 1.1f);
+	DrawText(TEXT("속도 (최근 5초)"), FLinearColor(0.8f, 0.8f, 0.8f), X + 6, Y + 4, GEngine->GetSmallFont(), 1.1f);
 }
 
 void AMovePhysHUD::DrawTopLeftMenu(const AMovePhysCharacter& Pawn)
@@ -438,45 +447,46 @@ void AMovePhysHUD::DrawTopLeftMenu(const AMovePhysCharacter& Pawn)
 	UFont* Small = GEngine->GetSmallFont();
 	const bool bOpen = Pawn.IsHelpOpen();
 	DrawRect(bOpen ? FLinearColor(0.25f, 0.3f, 0.45f, 0.95f) : FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), 12, 8, 150, 28);
-	DrawText(bOpen ? TEXT("F3  MENU  (close)") : TEXT("F3  MENU"), FLinearColor::White, 22, 13, Small, 1.2f);
+	DrawText(bOpen ? TEXT("F3  메뉴  (닫기)") : TEXT("F3  메뉴"), FLinearColor::White, 22, 13, Small, 1.2f);
 	if (!bOpen)
 	{
 		return;
 	}
 	static const TCHAR* TrainerLines[] = {
-		TEXT("TRAINER"),
-		TEXT("Up / Down (W / S)   select in the list"),
-		TEXT("Enter               next step (command > rhythm > map test)"),
-		TEXT("Backspace           back to the list"),
+		TEXT("트레이너"),
+		TEXT("Up / Down (W / S)   목록에서 선택"),
+		TEXT("Enter               다음 단계 (커맨드 > 맵 테스트)"),
+		TEXT("Backspace           목록으로"),
 		TEXT(""),
-		TEXT("Command keys        W A S D, Shift, Ctrl, Space"),
-		TEXT("                    Wheel up = forward tap, Wheel dn = jump"),
-		TEXT("                    Mouse L / R = turning the mouse left / right"),
-		TEXT("F3                  close this menu"),
+		TEXT("커맨드 키           W A S D, Shift, Ctrl, Space"),
+		TEXT("                    Wheel up = 전진 한 번, Wheel dn = 점프"),
+		TEXT("                    Mouse L / R = 마우스를 왼쪽 / 오른쪽으로 돌리기"),
+		TEXT("F3                  이 메뉴 닫기"),
 	};
 	static const TCHAR* MapLines[] = {
-		TEXT("MAP TEST"),
-		TEXT("WASD / Wheel up     move (wheel = 1 tick forward)"),
-		TEXT("Mouse               look"),
-		TEXT("Shift               sprint toggle (after W)"),
-		TEXT("Space / Wheel dn    jump (wheel = bhop)"),
-		TEXT("Ctrl                crouch / slide"),
-		TEXT("E                   grab zipline (Space jump off, Ctrl drop)"),
-		TEXT("1-9, 0              guide maps 1-10"),
-		TEXT("[ / ]               prev / next area"),
-		TEXT("R                   respawn here"),
-		TEXT("V / T / P           3rd person / slow x0.25 / pause"),
-		TEXT("F2                  physics tick rate"),
-		TEXT("F8                  menu (mouse sensitivity)"),
-		TEXT("]  (after guide 11) Courses: Beginner / Intermediate / Advanced"),
-		TEXT("Backspace           back to the trainer"),
-		TEXT("F3                  close this menu"),
+		TEXT("맵 테스트"),
+		TEXT("WASD / Wheel up     이동 (휠 = 1틱 전진)"),
+		TEXT("Mouse               시점"),
+		TEXT("Shift               달리기 켜기/끄기 (W 다음에)"),
+		TEXT("Space / Wheel dn    점프 (휠 = 버니합)"),
+		TEXT("Ctrl                웅크리기 / 슬라이드"),
+		TEXT("E                   집라인 잡기 (Space 뛰어내리기, Ctrl 떨어지기)"),
+		TEXT("1-6                 레인: 1 슬라이드·슬라이드 점프·점프 슬라이드  2 에어 스트레이프  3 버니합"),
+		TEXT("                    4 월 바운스  5 수직 집라인  6 집라인 슈퍼 점프"),
+		TEXT("7-9                 코스: 초급 / 중급 / 상급"),
+		TEXT("[ / ]               이전 / 다음 구역 (레인 안 구간 출발점 포함)"),
+		TEXT("R                   여기서 다시 시작"),
+		TEXT("V / T / P           3인칭 / 슬로 x0.25 / 일시정지"),
+		TEXT("F2                  물리 틱 속도"),
+		TEXT("F8                  메뉴 (마우스 감도)"),
+		TEXT("Backspace           트레이너로"),
+		TEXT("F3                  이 메뉴 닫기"),
 	};
 	const bool bTrainer = Pawn.IsTrainerMode();
 	const TCHAR* const* Lines = bTrainer ? TrainerLines : MapLines;
 	const int32 Count = bTrainer ? UE_ARRAY_COUNT(TrainerLines) : UE_ARRAY_COUNT(MapLines);
 	const float LineH = 20.0f;
-	DrawRect(FLinearColor(0.05f, 0.06f, 0.09f, 0.95f), 12, 40, 600, Count * LineH + 20);
+	DrawRect(FLinearColor(0.05f, 0.06f, 0.09f, 0.95f), 12, 40, 700, Count * LineH + 20);
 	for (int32 i = 0; i < Count; ++i)
 	{
 		// "키   설명" → 키 칸 / 설명 칸 (글꼴 폭이 달라서 공백으로는 줄이 안 맞는다)
@@ -498,7 +508,7 @@ void AMovePhysHUD::DrawTopLeftMenu(const AMovePhysCharacter& Pawn)
 	}
 }
 // ===========================================================================
-// 트레이너 화면 (1 커맨드 → 2 리듬). 월드는 가리고 글자만 그린다
+// 트레이너 화면 (목록 → 커맨드). 월드는 가리고 글자만 그린다
 // ===========================================================================
 
 namespace
@@ -508,19 +518,6 @@ namespace
 	const FLinearColor Bad(1.0f, 0.35f, 0.3f);
 	const FLinearColor Warn(1.0f, 0.65f, 0.2f);
 	const FLinearColor Highlight(1.0f, 0.85f, 0.3f);
-
-	FLinearColor GradeColor(game::Grade G)
-	{
-		switch (G)
-		{
-		case game::Grade::Perfect: return FLinearColor(0.35f, 1.0f, 0.95f);
-		case game::Grade::Good: return Good;
-		case game::Grade::Early:
-		case game::Grade::Late: return Warn;
-		case game::Grade::Miss: return Bad;
-		default: return Dim;
-		}
-	}
 
 	int32 Ticks(double Seconds, double TickRate) { return static_cast<int32>(FMath::RoundToDouble(Seconds * TickRate)); }
 }
@@ -537,7 +534,6 @@ void AMovePhysHUD::DrawTrainer(const AMovePhysCharacter& Pawn)
 	{
 	case game::Trainer::Screen::Menu: DrawTrainerMenu(T); break;
 	case game::Trainer::Screen::Command: DrawTrainerCommand(Pawn, T); break;
-	case game::Trainer::Screen::Rhythm: DrawTrainerRhythm(Pawn, T); break;
 	}
 }
 
@@ -548,8 +544,8 @@ void AMovePhysHUD::DrawTrainerMenu(const game::Trainer& T)
 	const float X = 80.0f;
 	const float Y = 50.0f;
 	const float W = Canvas->ClipX - 2.0f * X;
-	DrawText(TEXT("MOVEMENT TRAINER"), FLinearColor::White, X, Y, Big, 2.2f);
-	DrawText(TEXT("1  COMMAND: key order     >     2  RHYTHM: timing (slow motion -> real time)     >     3  MAP TEST: with the character"),
+	DrawText(TEXT("무빙 트레이너"), FLinearColor::White, X, Y, Big, 2.2f);
+	DrawText(TEXT("1  커맨드: 키 순서와 타이밍 보기, 순서 연습     >     2  맵 테스트: 캐릭터로 직접"),
 	         Dim, X, Y + 60, Small, 1.35f);
 
 	// 난이도 머리글 (초급 / 중급 / 상급) + 칸. 화면 높이에 맞춰 칸 높이를 줄인다
@@ -572,7 +568,7 @@ void AMovePhysHUD::DrawTrainerMenu(const game::Trainer& T)
 			                               : LastTier == game::Tier::Intermediate ? FLinearColor(1.0f, 0.75f, 0.3f)
 			                                                                      : FLinearColor(1.0f, 0.4f, 0.4f);
 			DrawRect(FLinearColor(0.04f, 0.05f, 0.07f, 1.0f), X - 4, RowY + 2, 150, HeaderH - 6);
-			DrawText(UTF8_TO_TCHAR(game::tierName(LastTier)), TierColor, X + 4, RowY + 4, Small, 1.25f);
+			DrawText(MovePhysKo::Text(game::tierName(LastTier)), TierColor, X + 4, RowY + 4, Small, 1.25f);
 			RowY += HeaderH;
 		}
 		const bool bSel = T.selection() == i;
@@ -585,27 +581,25 @@ void AMovePhysHUD::DrawTrainerMenu(const game::Trainer& T)
 		{
 			const game::Combo& C = T.combos()[i];
 			const game::Trainer::MoveProgress& P = T.progress(i);
-			DrawText(UTF8_TO_TCHAR(C.name), MoveColor(C.move), X + 36, RowY, Big, NameScale);
-			DrawText(ToFString(game::comboText(C)), FLinearColor::White, X + 36, RowY + RowH * 0.48f, Small, 1.1f);
-			const FString Status = FString::Printf(TEXT("order OK %d     slow %d/%d     real %d/%d     best streak %d"), P.commandOk,
-			                                       FMath::Min(P.slowAttempts, game::Trainer::kSlowAttempts), game::Trainer::kSlowAttempts,
-			                                       P.rhythmHits, P.rhythmTries, P.bestStreak);
+			DrawText(*MovePhysKo::Text(C.name), MoveColor(C.move), X + 36, RowY, Big, NameScale);
+			DrawText(MovePhysKo::Keys(game::comboText(C)), FLinearColor::White, X + 36, RowY + RowH * 0.48f, Small, 1.1f);
+			const FString Status = FString::Printf(TEXT("순서 성공 %d"), P.commandOk);
 			DrawText(Status, Dim, X + W * 0.6f, RowY + 4, Small, 1.1f);
 			if (P.practiced)
 			{
-				DrawText(TEXT("PRACTICED"), Good, X + W - 120, RowY + 4, Small, 1.2f);
+				DrawText(TEXT("연습 완료"), Good, X + W - 120, RowY + 4, Small, 1.2f);
 			}
 		}
 		else
 		{
-			DrawText(TEXT("MAP TEST"), FLinearColor(0.4f, 0.8f, 1.0f), X + 36, RowY, Big, NameScale);
-			DrawText(FString::Printf(TEXT("play on the map with the character - shows commands of practiced moves only (%d practiced)"),
+			DrawText(TEXT("맵 테스트"), FLinearColor(0.4f, 0.8f, 1.0f), X + 36, RowY, Big, NameScale);
+			DrawText(FString::Printf(TEXT("캐릭터로 맵에서 직접 - 연습한 무빙의 커맨드만 표시 (%d개 연습함)"),
 			                         T.practicedCount()),
 			         FLinearColor::White, X + 36, RowY + RowH * 0.48f, Small, 1.1f);
 		}
 		RowY += RowH;
 	}
-	DrawText(TEXT("Up/Down (W/S): select     Enter: start     in a move: Enter = next step, Backspace = back to this list"), Dim, X,
+	DrawText(TEXT("위/아래 (W/S): 선택     Enter: 시작     커맨드 화면에서: Enter = 맵 테스트, Backspace = 이 목록으로"), Dim, X,
 	         Canvas->ClipY - 44, Small, 1.25f);
 }
 
@@ -666,11 +660,11 @@ void AMovePhysHUD::DrawInputGroups(const std::vector<game::InputGroup>& Groups, 
 		{
 			Alpha = static_cast<float>(FMath::Clamp(1.0 - (Now - G.time - 3.0) / 3.0, 0.3, 1.0));
 		}
-		const FString Text = ToFString(G.text);
+		const FString Text = MovePhysKo::Keys(G.text);
 		float Tw = 0.0f;
 		float Th = 0.0f;
 		GetTextSize(Text, Tw, Th, Big, 1.1f);
-		const FString GapText = i > First ? FString::Printf(TEXT("+%.2fs"), G.gap) : FString();
+		const FString GapText = i > First ? FString::Printf(TEXT("+%.2f초"), G.gap) : FString();
 		const float ArrowW = i > First ? 70.0f : 0.0f;
 		if (Cx + ArrowW + Tw + 20 > MaxX && Cx > StartX)
 		{
@@ -689,7 +683,7 @@ void AMovePhysHUD::DrawInputGroups(const std::vector<game::InputGroup>& Groups, 
 	}
 	if (Groups.empty())
 	{
-		DrawText(TEXT("(nothing yet)"), Dim, X, Y + 12, Small, 1.2f);
+		DrawText(TEXT("(아직 없음)"), Dim, X, Y + 12, Small, 1.2f);
 	}
 }
 
@@ -703,9 +697,9 @@ void AMovePhysHUD::DrawTrainerCommand(const AMovePhysCharacter& Pawn, const game
 	const float X = 80.0f;
 	const float Y = 40.0f;
 
-	DrawText(TEXT("STEP 1 / 3   COMMAND"), Dim, X, Y, Small, 1.4f);
-	DrawText(UTF8_TO_TCHAR(C.name), MoveColor(C.move), X, Y + 24, Big, 2.0f);
-	DrawText(TEXT("Press the keys in this order. Timing does not matter yet."), FLinearColor::White, X, Y + 80, Small, 1.3f);
+	DrawText(TEXT("1 / 2 단계   커맨드"), Dim, X, Y, Small, 1.4f);
+	DrawText(*MovePhysKo::Text(C.name), MoveColor(C.move), X, Y + 24, Big, 2.0f);
+	DrawText(FString::Printf(TEXT("이 순서대로 키를 누르세요. 아래 타이밍은 맵에서 맞출 기준이에요 (ms = 실제 시간, t = %.0f Hz 물리 틱)."), Pawn.GetMovePhys()->GetTickRate()), FLinearColor::White, X, Y + 80, Small, 1.3f);
 
 	// 커맨드 칸
 	const float BoxY = Y + 120.0f;
@@ -713,7 +707,7 @@ void AMovePhysHUD::DrawTrainerCommand(const AMovePhysCharacter& Pawn, const game
 	float Bx = X;
 	for (size_t i = 0; i < C.steps.size(); ++i)
 	{
-		const FString Label = ToFString(game::stepText(C.steps[i]));
+		const FString Label = MovePhysKo::Keys(game::stepText(C.steps[i]));
 		float Tw = 0.0f;
 		float Th = 0.0f;
 		GetTextSize(Label, Tw, Th, Big, 1.4f);
@@ -741,52 +735,62 @@ void AMovePhysHUD::DrawTrainerCommand(const AMovePhysCharacter& Pawn, const game
 		}
 	}
 
-	// 칸별 설명
+	// 칸별 설명 (왼쪽) + 타이밍 (오른쪽: 앞 칸과의 간격, 허용 범위)
+	const double TickRate = Pawn.GetMovePhys()->GetTickRate();
+	const float TimingX = FMath::Max(X + 560.0f, Canvas->ClipX * 0.55f);
 	float Hy = BoxY + BoxH + 16.0f;
+	DrawText(TEXT("타이밍"), Dim, TimingX, Hy - 2, Small, 1.1f);
+	Hy += 20.0f;
 	for (size_t i = 0; i < C.steps.size(); ++i)
 	{
-		DrawText(FString::Printf(TEXT("%d.  %s   -   %s"), static_cast<int32>(i + 1), *ToFString(game::stepText(C.steps[i])),
-		                         UTF8_TO_TCHAR(C.steps[i].hint)),
+		const game::ComboStep& S = C.steps[i];
+		DrawText(FString::Printf(TEXT("%d.  %s   -   %s"), static_cast<int32>(i + 1), *MovePhysKo::Keys(game::stepText(S)),
+		                         *MovePhysKo::Text(S.hint)),
 		         FLinearColor(0.85f, 0.85f, 0.85f), X, Hy, Small, 1.25f);
+		const double Gap = i > 0 ? S.time - C.steps[i - 1].time : 0.0;
+		const FString GapText = i > 0 ? FString::Printf(TEXT("+%.0f ms (%d t)"), Gap * 1000.0, Ticks(Gap, TickRate)) : FString(TEXT("시작"));
+		DrawText(FString::Printf(TEXT("%-16s  허용 -%.0f .. +%.0f ms%s"), *GapText, S.early * 1000.0, S.late * 1000.0,
+		                         S.earlyFails ? TEXT("   빠르면 실패") : TEXT("")),
+		         FLinearColor(0.6f, 0.85f, 1.0f), TimingX, Hy, Small, 1.2f);
 		Hy += 22.0f;
 	}
-	DrawText(UTF8_TO_TCHAR(C.tip), FLinearColor(0.85f, 0.85f, 0.55f), X, Hy + 4, Small, 1.15f);
+	DrawText(MovePhysKo::Text(C.tip), FLinearColor(0.85f, 0.85f, 0.55f), X, Hy + 4, Small, 1.15f);
 
 	// 결과
 	const float Ry = Hy + 46.0f;
 	switch (Cmd.state())
 	{
 	case EState::Waiting:
-		DrawText(TEXT("Press the first key to start"), Dim, X, Ry, Big, 1.3f);
+		DrawText(TEXT("첫 키를 누르면 시작"), Dim, X, Ry, Big, 1.3f);
 		break;
 	case EState::Running:
-		DrawText(FString::Printf(TEXT("step %d / %d"), static_cast<int32>(Cmd.currentStep() + 1), static_cast<int32>(C.steps.size())),
+		DrawText(FString::Printf(TEXT("%d / %d 칸"), static_cast<int32>(Cmd.currentStep() + 1), static_cast<int32>(C.steps.size())),
 		         FLinearColor::White, X, Ry, Big, 1.3f);
 		break;
 	case EState::Success:
-		DrawText(TEXT("CORRECT ORDER!"), Good, X, Ry, Big, 2.0f);
+		DrawText(TEXT("순서 정답!"), Good, X, Ry, Big, 2.0f);
 		break;
 	case EState::Fail:
-		DrawText(TEXT("WRONG"), Bad, X, Ry, Big, 2.0f);
-		DrawText(ToFString(Cmd.failReason()), Bad, X + 170, Ry + 14, Small, 1.4f);
+		DrawText(TEXT("틀림"), Bad, X, Ry, Big, 2.0f);
+		DrawText(MovePhysKo::FailReason(Cmd.failReason()), Bad, X + 170, Ry + 14, Small, 1.4f);
 		break;
 	}
 
 	// 실제로 누른 키
 	const float Iy = Ry + 70.0f;
-	DrawText(TEXT("YOUR INPUT   (keys pressed within 0.08s are joined with +, gap = time from the previous keys)"), Dim, X, Iy, Small, 1.2f);
+	DrawText(TEXT("내 입력   (0.08초 안에 누른 키는 + 로 묶음, 간격 = 앞 키와의 시간)"), Dim, X, Iy, Small, 1.2f);
 	DrawInputGroups(game::groupInputs(Cmd.attemptKeys(), game::releaseKeysOf(C, true)), X, Iy + 26, Canvas->ClipX - 80.0f, -1.0);
 
 	// 성공 횟수 / 다음 단계
 	const float Cy = Iy + 150.0f;
 	const int32 Ok = Cmd.successCount();
 	const bool bReady = Ok >= game::Trainer::kCommandGoal;
-	DrawText(FString::Printf(TEXT("correct  %d / %d"), Ok, game::Trainer::kCommandGoal), bReady ? Good : FLinearColor::White, X, Cy, Big, 1.3f);
-	DrawText(bReady ? TEXT("Enter: STEP 2 rhythm  (ready!)") : TEXT("Enter: skip to STEP 2 rhythm"), bReady ? Good : Dim, X + 260, Cy + 6,
+	DrawText(FString::Printf(TEXT("성공  %d / %d"), Ok, game::Trainer::kCommandGoal), bReady ? Good : FLinearColor::White, X, Cy, Big, 1.3f);
+	DrawText(bReady ? TEXT("Enter: 2단계 맵 테스트  (준비 완료!)") : TEXT("Enter: 2단계 맵 테스트로 건너뛰기"), bReady ? Good : Dim, X + 260, Cy + 6,
 	         Small, 1.4f);
 
 	DrawKeyStrip(Pawn, Canvas->ClipX * 0.5f, Canvas->ClipY - 120.0f);
-	DrawText(TEXT("Enter: STEP 2 rhythm     Backspace: back to the list"), Dim, X, Canvas->ClipY - 44, Small, 1.25f);
+	DrawText(TEXT("Enter: 2단계 맵 테스트     Backspace: 목록으로"), Dim, X, Canvas->ClipY - 44, Small, 1.25f);
 }
 
 int32 AMovePhysHUD::DrawWrapped(const FString& Text, const FLinearColor& Color, float X, float Y, float MaxW, UFont* Font, float Scale)
@@ -797,196 +801,6 @@ int32 AMovePhysHUD::DrawWrapped(const FString& Text, const FLinearColor& Color, 
 		DrawText(Lines[i], Color, X, Y + 24.0f * static_cast<float>(i), Font, Scale);
 	}
 	return FMath::Max(Lines.Num(), 1);
-}
-void AMovePhysHUD::DrawTrainerRhythm(const AMovePhysCharacter& Pawn, const game::Trainer& T)
-{
-	UFont* Big = GEngine->GetLargeFont();
-	UFont* Small = GEngine->GetSmallFont();
-	const game::Combo& C = T.current();
-	const game::RhythmRun& R = T.rhythm();
-	const game::Trainer::MoveProgress& P = T.progress(T.currentIndex());
-	const double TickRate = Pawn.GetMovePhys()->GetTickRate();
-	const double Now = Pawn.GetRealTime();
-	const double Tau = R.gameTime(Now);
-	const float X = 80.0f;
-	const float Y = 50.0f;
-
-	// ---- 왼쪽: 제목, 단계, 결과, 칸별 타이밍 ----
-	DrawText(TEXT("STEP 2 / 3   RHYTHM"), Dim, X, Y, Small, 1.4f);
-	DrawText(UTF8_TO_TCHAR(C.name), MoveColor(C.move), X, Y + 24, Big, 2.0f);
-	if (T.stage() == game::Trainer::Stage::Slow)
-	{
-		DrawText(FString::Printf(TEXT("SLOW MOTION  x%.2f    attempt %d / %d (speeds up)"), R.rate(),
-		                         FMath::Min(P.slowAttempts + (R.finished() ? 0 : 1), game::Trainer::kSlowAttempts), game::Trainer::kSlowAttempts),
-		         Warn, X, Y + 80, Small, 1.35f);
-		DrawText(TEXT("Enter: go to real time now"), Dim, X, Y + 102, Small, 1.2f);
-	}
-	else
-	{
-		DrawText(FString::Printf(TEXT("REAL TIME    success %d / %d    streak %d (best %d)"), P.rhythmHits, P.rhythmTries, P.streak,
-		                         P.bestStreak),
-		         Good, X, Y + 80, Small, 1.35f);
-		DrawText(TEXT("Enter: STEP 3 map test"), Dim, X, Y + 102, Small, 1.2f);
-	}
-	// 커맨드 줄: 레인 왼쪽 기둥(LaneX - 130)까지만. 넘치면 ">" 에서 줄을 바꾼다
-	const float TextMaxW = Canvas->ClipX * 0.62f - 150.0f - X;
-	const int32 ComboLines = DrawWrapped(ToFString(game::comboText(C)), FLinearColor::White, X, Y + 128, TextMaxW, Small, 1.3f);
-
-	// 준비 / 결과 배너
-	const float BannerY = Y + 160.0f + 24.0f * static_cast<float>(ComboLines - 1);
-	if (R.finished())
-	{
-		DrawText(R.success() ? TEXT("SUCCESS!") : TEXT("MISS"), R.success() ? Good : Bad, X, BannerY, Big, 2.2f);
-	}
-	else if (Tau < 0.0)
-	{
-		DrawText(FString::Printf(TEXT("GET READY  %.1f"), -Tau / R.rate()), Highlight, X, BannerY + 8, Big, 1.6f);
-	}
-
-	// 칸별: 키 / 이상적인 간격 / 허용 창 / 결과 (한 칸에 2~3줄)
-	const float TableY = BannerY + 70.0f;
-	DrawText(FString::Printf(TEXT("TIMING   (ms = real speed,  t = physics ticks at %.0f Hz)"), TickRate), Dim, X, TableY, Small, 1.1f);
-	const float Bottom = Canvas->ClipY - 150.0f;
-	const float RowH = FMath::Clamp((Bottom - TableY - 70.0f) / static_cast<float>(FMath::Max<size_t>(C.steps.size(), 1)), 34.0f, 60.0f);
-	float Ry = TableY + 24.0f;
-	for (size_t i = 0; i < C.steps.size(); ++i)
-	{
-		const game::ComboStep& S = C.steps[i];
-		DrawText(FString::Printf(TEXT("%d.  %s"), static_cast<int32>(i + 1), *ToFString(game::stepText(S))), FLinearColor::White, X, Ry, Small, 1.25f);
-		const double Gap = i > 0 ? S.time - C.steps[i - 1].time : 0.0;
-		const FString GapText = i > 0 ? FString::Printf(TEXT("gap +%.0f ms (%d t)"), Gap * 1000.0, Ticks(Gap, TickRate)) : FString(TEXT("start"));
-		DrawText(FString::Printf(TEXT("%s     window -%.0f .. +%.0f ms (-%d .. +%d t)%s"), *GapText, S.early * 1000.0, S.late * 1000.0,
-		                         Ticks(S.early, TickRate), Ticks(S.late, TickRate), S.earlyFails ? TEXT("   early = fail") : TEXT("")),
-		         FLinearColor(0.6f, 0.85f, 1.0f), X + 24, Ry + 17, Small, 1.0f);
-		FString Result;
-		for (size_t j = 0; j < S.tokens.size(); ++j)
-		{
-			const game::TokenResult& Tr = R.result(i, j);
-			if (Tr.grade == game::Grade::None) continue;
-			if (!Result.IsEmpty()) Result += TEXT("   ");
-			Result += FString::Printf(TEXT("%s %s"), UTF8_TO_TCHAR(game::keyName(S.tokens[j].key)), UTF8_TO_TCHAR(game::gradeName(Tr.grade)));
-			if (Tr.hasOffset)
-			{
-				Result += FString::Printf(TEXT(" %+.0fms (%+d t)"), Tr.offset * 1000.0, Ticks(Tr.offset, TickRate));
-			}
-		}
-		if (!Result.IsEmpty() && RowH >= 54.0f)
-		{
-			DrawText(Result, GradeColor(R.stepGrade(i)), X + 24, Ry + 36, Small, 1.05f);
-		}
-		Ry += RowH;
-	}
-	if (Ry + 4.0f < Canvas->ClipY - 175.0f)  // 키 표시줄과 겹치면 생략
-	{
-		DrawText(UTF8_TO_TCHAR(C.tip), FLinearColor(0.85f, 0.85f, 0.55f), X, Ry + 4, Small, 1.1f);
-	}
-
-	// ---- 오른쪽: 세로 레인. 칸이 위에서 아래 NOW 선으로 떨어진다 ----
-	// 초록 = 허용 창, 빨강 = 이 앞(위)에서 누르면 실패, 노랑 = 이상적인 순간. 지나간 입력은 NOW 아래로 흘러간다
-	const float LaneW = FMath::Clamp(Canvas->ClipX * 0.2f, 260.0f, 420.0f);
-	const float LaneX = Canvas->ClipX * 0.62f;
-	const float LaneTop = 50.0f;
-	const float LaneBottom = Canvas->ClipY - 150.0f;
-	const float HitY = LaneTop + (LaneBottom - LaneTop) * 0.72f;
-	double Span = 0.3;
-	for (const game::ComboStep& S : C.steps)
-	{
-		Span = FMath::Max(Span, S.windowEnd());
-	}
-	const float FallH = HitY - LaneTop;
-	const float Pps = FMath::Clamp(FallH * 0.75f / static_cast<float>(Span), FallH * 0.35f, FallH * 1.6f);
-	auto YOf = [&](double Time) { return HitY - static_cast<float>((Time - Tau) * Pps); };
-	auto Band = [&](float Ya, float Yb, const FLinearColor& Color)
-	{
-		const float Top = FMath::Max(FMath::Min(Ya, Yb), LaneTop);
-		const float Bot = FMath::Min(FMath::Max(Ya, Yb), LaneBottom);
-		if (Bot > Top)
-		{
-			DrawRect(Color, LaneX + 6, Top, LaneW - 12, Bot - Top);
-		}
-	};
-	auto InLane = [&](float Yv) { return Yv >= LaneTop && Yv <= LaneBottom; };
-	// 칸 사이가 좁으면(휠 연타) 상자를 낮게, 글자를 작게 해서 겹치지 않게 한다
-	double MinGap = 1.0;
-	for (size_t i = 1; i < C.steps.size(); ++i)
-	{
-		MinGap = FMath::Min(MinGap, C.steps[i].time - C.steps[i - 1].time);
-	}
-	const float BoxH = FMath::Clamp(static_cast<float>(MinGap) * Pps - 3.0f, 16.0f, 38.0f);
-	const float LabelScale = BoxH >= 30.0f ? 1.05f : (BoxH >= 22.0f ? 0.8f : 0.65f);
-
-	DrawRect(FLinearColor(0.07f, 0.08f, 0.11f, 1.0f), LaneX, LaneTop, LaneW, LaneBottom - LaneTop);
-	for (const game::ComboCue& Cue : C.cues)
-	{
-		const float Cy = YOf(Cue.time);
-		if (!InLane(Cy)) continue;
-		DrawLine(LaneX, Cy, LaneX + LaneW, Cy, FLinearColor(0.3f, 0.8f, 1.0f, 0.8f), 1.5f);
-		DrawText(UTF8_TO_TCHAR(Cue.label), FLinearColor(0.3f, 0.8f, 1.0f), LaneX + LaneW - 70, Cy - 18, Small, 1.05f);
-	}
-	for (size_t i = 0; i < C.steps.size(); ++i)
-	{
-		const game::ComboStep& S = C.steps[i];
-		const float Ys = YOf(S.windowStart());  // 아래쪽
-		const float Ye = YOf(S.windowEnd());    // 위쪽
-		const float Yi = YOf(S.time);
-		if (Ys < LaneTop - 40 || Ye > LaneBottom + 40) continue;
-		if (S.earlyFails)
-		{
-			Band(YOf(S.windowStart() - game::RhythmRun::kMargin), Ys, FLinearColor(0.8f, 0.2f, 0.2f, 0.25f));
-		}
-		Band(Ye, Ys, FLinearColor(0.2f, 0.8f, 0.35f, 0.3f));
-		if (!InLane(Yi)) continue;
-		DrawLine(LaneX + 4, Yi, LaneX + LaneW - 4, Yi, FLinearColor(1.0f, 0.9f, 0.3f, 0.9f), 2.0f);
-
-		const game::Grade G = R.stepGrade(i);
-		const FString Label = ToFString(game::stepText(S));
-		float Tw = 0.0f;
-		float Th = 0.0f;
-		GetTextSize(Label, Tw, Th, Big, LabelScale);
-		const float Bw = FMath::Min(FMath::Max(80.0f, Tw + 24.0f), LaneW - 12.0f);
-		const FLinearColor Fill = G == game::Grade::None ? FLinearColor(0.15f, 0.25f, 0.6f, 0.95f)
-		                          : game::isHit(G)       ? FLinearColor(0.12f, 0.5f, 0.25f, 0.95f)
-		                                                 : FLinearColor(0.6f, 0.15f, 0.15f, 0.95f);
-		DrawRect(Fill, LaneX + (LaneW - Bw) * 0.5f, Yi - BoxH * 0.5f, Bw, BoxH);
-		DrawCenteredText(Label, FLinearColor::White, LaneX + LaneW * 0.5f, Yi - Th * 0.5f, Big, LabelScale);
-		if (G != game::Grade::None)
-		{
-			FString Text = UTF8_TO_TCHAR(game::gradeName(G));
-			for (size_t j = 0; j < S.tokens.size(); ++j)
-			{
-				const game::TokenResult& Tr = R.result(i, j);
-				if (Tr.hasOffset)
-				{
-					Text += FString::Printf(TEXT(" %+.0fms"), Tr.offset * 1000.0);
-					break;
-				}
-			}
-			DrawText(Text, GradeColor(G), LaneX + LaneW + 12, Yi - 10, Small, 1.25f);
-		}
-	}
-	// 판정선
-	DrawLine(LaneX - 16, HitY, LaneX + LaneW + 16, HitY, FLinearColor::White, 4.0f);
-	DrawText(TEXT("NOW"), FLinearColor::White, LaneX - 56, HitY - 10, Small, 1.2f);
-
-	// 사용자가 누른 키: 레인 왼쪽 옆 기둥 (같은 시간 축)
-	const float MarkX = LaneX - 130.0f;
-	DrawRect(FLinearColor(0.07f, 0.08f, 0.11f, 1.0f), MarkX, LaneTop, 110.0f, LaneBottom - LaneTop);
-	DrawText(TEXT("your keys"), Dim, MarkX + 8, LaneBottom - 22, Small, 1.0f);
-	const std::array<bool, game::kKeyCount> ReleaseKeys = game::releaseKeysOf(C);
-	for (const game::RhythmRun::Mark& M : R.marks())
-	{
-		if (!M.down && !ReleaseKeys[game::index(M.key)]) continue;
-		const float My = YOf(M.gameTime);
-		if (!InLane(My)) continue;
-		const FLinearColor Mc = M.down ? FLinearColor::White : Warn;
-		DrawLine(MarkX + 90, My, MarkX + 110, My, Mc, 2.0f);
-		DrawText(M.down ? FString(UTF8_TO_TCHAR(game::keyName(M.key))) : FString::Printf(TEXT("-%s"), UTF8_TO_TCHAR(game::keyName(M.key))), Mc,
-		         MarkX + 6, My - 9, Small, 1.0f);
-	}
-
-	DrawKeyStrip(Pawn, Canvas->ClipX * 0.5f, Canvas->ClipY - 120.0f);
-	DrawText(TEXT("Press each key when its box falls onto the NOW line.     Enter: next     Backspace: back to the list"), Dim, X,
-	         Canvas->ClipY - 44, Small, 1.25f);
 }
 // ===========================================================================
 // 맵 테스트: 연습한 기술의 커맨드 + 실제로 누른 키
@@ -999,8 +813,8 @@ void AMovePhysHUD::DrawCommandBar(const AMovePhysCharacter& Pawn, const UMovePhy
 	const game::Combo* C = Pawn.GetCurrentCombo();
 	const game::MoveTracker& Tracker = Pawn.GetTracker();
 
-	const FString Name = C ? FString(UTF8_TO_TCHAR(C->name)) : FString(TEXT("FREE RUN"));
-	const FString Command = C ? ToFString(game::comboText(*C)) : FString(TEXT("guide lanes: 1-9, 0      courses: ]"));
+	const FString Name = C ? MovePhysKo::Text(C->name) : FString(TEXT("자유 주행"));
+	const FString Command = C ? MovePhysKo::Keys(game::comboText(*C)) : FString(TEXT("레인: 1-6      코스: 7-9"));
 	const float NameScale = 1.5f;
 	const float CmdScale = 1.3f;
 	const float Pad = 22.0f;
@@ -1115,14 +929,14 @@ void AMovePhysHUD::DrawPracticedPanel(const AMovePhysCharacter& Pawn, const UMov
 	const float RowsH = static_cast<float>(FMath::Max<size_t>(Shown.size(), 1)) * 28.0f;
 	const float H = 40.0f + RowsH + 120.0f;
 	DrawRect(FLinearColor(0.05f, 0.06f, 0.08f, 0.8f), X, Y, W, H);
-	DrawText(TEXT("STEP 3 / 3   MAP TEST  -  practiced moves"), Dim, X + 16, Y + 10, Small, 1.2f);
-	DrawText(TEXT("Backspace: trainer"), Dim, X + W - 150, Y + 10, Small, 1.1f);
+	DrawText(TEXT("2 / 2 단계   맵 테스트  -  연습한 무빙"), Dim, X + 16, Y + 10, Small, 1.2f);
+	DrawText(TEXT("Backspace: 트레이너"), Dim, X + W - 150, Y + 10, Small, 1.1f);
 
 	const double SimTime = Movement.GetSimTime();
 	float Ry = Y + 38.0f;
 	if (Shown.empty())
 	{
-		DrawText(TEXT("No practiced moves yet - finish a REAL TIME rhythm attempt in the trainer"), Warn, X + 16, Ry, Small, 1.25f);
+		DrawText(TEXT("아직 연습한 무빙이 없어요 - 트레이너에서 커맨드를 한 번 맞추세요"), Warn, X + 16, Ry, Small, 1.25f);
 	}
 	for (size_t i : Shown)
 	{
@@ -1132,14 +946,14 @@ void AMovePhysHUD::DrawPracticedPanel(const AMovePhysCharacter& Pawn, const UMov
 		{
 			DrawRect(FLinearColor(0.15f, 0.55f, 0.25f, 0.6f), X + 6, Ry - 3, W - 12, 26);  // 방금 성공
 		}
-		DrawText(UTF8_TO_TCHAR(C.name), MoveColor(C.move), X + 16, Ry, Small, 1.35f);
-		DrawText(ToFString(game::comboText(C)), FLinearColor::White, X + 190, Ry, Small, 1.35f);
+		DrawText(*MovePhysKo::Text(C.name), MoveColor(C.move), X + 16, Ry, Small, 1.35f);
+		DrawText(MovePhysKo::Keys(game::comboText(C)), FLinearColor::White, X + 190, Ry, Small, 1.35f);
 		const int32 Count = Tracker.count(C.move);
 		DrawText(FString::Printf(TEXT("x%d"), Count), Count > 0 ? Good : Dim, X + W - 60, Ry, Small, 1.35f);
 		Ry += 28.0f;
 	}
 
 	const float Ky = Y + 40.0f + RowsH + 6.0f;
-	DrawText(TEXT("YOUR KEYS"), Dim, X + 16, Ky, Small, 1.1f);
+	DrawText(TEXT("내 입력"), Dim, X + 16, Ky, Small, 1.1f);
 	DrawInputGroups(game::groupInputs(Pawn.GetKeyEvents(), ReleaseKeys), X + 16, Ky + 18, X + W - 16, Pawn.GetRealTime());
 }
